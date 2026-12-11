@@ -40,29 +40,81 @@ function App() {
   const showMainNav = isAuthenticated && !isAdminRoute && !isAuthPage && currentUser?.role !== "Administrador";
 
   return (
-    <div className="min-h-screen bg-gray-100 text-center">
+    <div className="min-h-screen bg-[#F6F8FC] text-center">
 
       {showMainNav && (
-        <nav className="bg-blue-950 text-white px-4 py-2 flex flex-col md:flex-row gap-4 items-center text-lg justify-between">
-          <Link to="/" className="flex items-center gap-3 w-full md:w-auto justify-center md:justify-start">
-            <img src={logo} alt="Logo San Jorge" className="h-12" />
-            {currentUser && currentUser.name && (
-              <span className="font-semibold text-white/90 text-base border-l border-white/20 pl-3 hidden sm:inline-block">Hola, {currentUser.name.split(' ')[0]}</span>
-            )}
-          </Link>
-          <div className="nav-links flex-wrap justify-center mt-2 md:mt-0">
-            <Link to="/">Inicio</Link>  
-            <Link to="/servicios">Cotizar</Link>
-            <Link to="/mis-reportes">Reportes</Link>
-            <Link to="/nosotros">Nosotros</Link>
-            <button 
-              onClick={handleLogout}
-              className="logout-button"
-            >
-              Cerrar sesión
-            </button>
+        <header className="bg-[#16204E] border-b border-white/10 sticky top-0 z-40 print:hidden">
+          <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-3 flex flex-col md:flex-row items-center justify-between gap-3">
+            <Link to="/" className="flex items-center gap-3 group">
+              <img src={logo} alt="Logo San Jorge" className="h-9 w-auto object-contain" />
+              <div className="text-left">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-300/80 leading-none">
+                  Autoservicio
+                </div>
+                <div className="text-base font-bold text-white leading-tight mt-0.5">
+                  San Jorge
+                </div>
+              </div>
+            </Link>
+
+            <nav className="flex flex-wrap items-center justify-center gap-1 sm:gap-2">
+              <Link
+                to="/"
+                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  location.pathname === "/"
+                    ? "bg-[#293A7A] text-white font-semibold"
+                    : "text-slate-200 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                Inicio
+              </Link>
+              <Link
+                to="/servicios"
+                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  location.pathname === "/servicios" || location.pathname === "/formulario"
+                    ? "bg-[#293A7A] text-white font-semibold"
+                    : "text-slate-200 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                Cotizar
+              </Link>
+              <Link
+                to="/mis-reportes"
+                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  location.pathname === "/mis-reportes"
+                    ? "bg-[#293A7A] text-white font-semibold"
+                    : "text-slate-200 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                Reportes
+              </Link>
+              <Link
+                to="/nosotros"
+                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  location.pathname === "/nosotros"
+                    ? "bg-[#293A7A] text-white font-semibold"
+                    : "text-slate-200 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                Nosotros
+              </Link>
+
+              {currentUser && currentUser.name && (
+                <span className="text-sm text-slate-200 font-medium px-2.5 hidden sm:inline-block">
+                  Hola, {currentUser.name.split(' ')[0]}
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="ml-1 px-4 py-2 text-sm font-medium text-white border border-white/25 rounded-lg hover:bg-white/10 transition-colors"
+              >
+                Cerrar sesión
+              </button>
+            </nav>
           </div>
-        </nav>
+        </header>
       )}
 
       <Routes>

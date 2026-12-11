@@ -1,12 +1,13 @@
-import React, { useState, useEffect, useContext } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useState, useEffect, useContext } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { AuthContext } from '../context/AuthContext';
 import { useToast } from '../components/Toast';
 import {
-  createCotizacion, createCita, createCitaCompleta,
+  createCitaCompleta,
   fetchMarcas, fetchModelosByMarca, fetchAnios, fetchMotores,
   fetchServicios, fetchProductosCompatibles, fetchFechasNoDisponibles
 } from '../utils/api';
+import { exportCotizacionPdf } from '../utils/exportCotizacionPdf';
 
 const generateFechas = () => {
   const fechas = [];
@@ -39,12 +40,18 @@ function FormularioCarro() {
   const toast = useToast();
 
 
+  const initialServicios = Array.isArray(location.state?.servicios)
+    ? location.state.servicios
+    : location.state?.servicio
+      ? [location.state.servicio]
+      : [];
+
   const [form, setForm] = useState({
     nombre: "",
     apellido: "",
     correo: "",
     telefono: "",
-    servicios: location.state?.servicio ? [location.state?.servicio] : [],
+    servicios: initialServicios,
     kilometraje: "",
     idmarca: "",
     idmodelo: "",
@@ -284,40 +291,53 @@ function FormularioCarro() {
         const dataServicios = serviciosData || [];
         setServiciosDisponibles(dataServicios);
 
-        // Mapeo automático del servicio entrante a sus nombres en la base de datos
-        if (location.state?.servicio) {
-          const incoming = location.state.servicio.toLowerCase();
-          let matched = dataServicios.find(s => s.nombre.toLowerCase() === incoming);
-          if (!matched) {
-            if (incoming.includes("cambio") && incoming.includes("aceite")) {
-              matched = dataServicios.find(s => s.nombre.toLowerCase().includes("cambio") && s.nombre.toLowerCase().includes("aceite"));
-            } else if (incoming.includes("afinacion") && incoming.includes("integral")) {
-              matched = dataServicios.find(s => s.nombre.toLowerCase().includes("afinacion") && s.nombre.toLowerCase().includes("integral"));
-            } else if (incoming.includes("afinacion") && (incoming.includes("premium") || incoming.includes("mayor"))) {
-              matched = dataServicios.find(s => s.nombre.toLowerCase().includes("afinacion") && (s.nombre.toLowerCase().includes("premium") || s.nombre.toLowerCase().includes("mayor")));
-            } else if (incoming.includes("afinacion") && incoming.includes("basica")) {
-              matched = dataServicios.find(s => s.nombre.toLowerCase().includes("afinacion") && s.nombre.toLowerCase().includes("basica")) || dataServicios.find(s => s.nombre.toLowerCase().includes("afinacion"));
-            } else if (incoming.includes("frenos")) {
-              matched = dataServicios.find(s => s.nombre.toLowerCase().includes("frenos"));
-            } else {
-              // Intento general de buscar primer palabra clave
-              const palabrasClave = incoming.split(' ').filter(w => w.length > 4);
-              for (const w of palabrasClave) {
-                const found = dataServicios.find(s => s.nombre.toLowerCase().includes(w));
-                if (found) {
-                  matched = found;
-                  break;
+        // Mapeo automático de los servicios entrantes a sus nombres en la base de datos
+        const incomingList = Array.isArray(location.state?.servicios)
+          ? location.state.servicios
+          : location.state?.servicio
+            ? [location.state.servicio]
+            : [];
+
+        if (incomingList.length > 0) {
+          const matchServiceName = (rawName) => {
+            const incoming = String(rawName || '').toLowerCase();
+            let matched = dataServicios.find(s => s.nombre.toLowerCase() === incoming);
+            if (!matched) {
+              if (incoming.includes("cambio") && incoming.includes("aceite")) {
+                matched = dataServicios.find(s => s.nombre.toLowerCase().includes("cambio") && s.nombre.toLowerCase().includes("aceite"));
+              } else if (incoming.includes("afinacion") && incoming.includes("integral")) {
+                matched = dataServicios.find(s => s.nombre.toLowerCase().includes("afinacion") && s.nombre.toLowerCase().includes("integral"));
+              } else if (incoming.includes("afinacion") && (incoming.includes("premium") || incoming.includes("mayor"))) {
+                matched = dataServicios.find(s => s.nombre.toLowerCase().includes("afinacion") && (s.nombre.toLowerCase().includes("premium") || s.nombre.toLowerCase().includes("mayor")));
+              } else if (incoming.includes("afinacion") && incoming.includes("basica")) {
+                matched = dataServicios.find(s => s.nombre.toLowerCase().includes("afinacion") && s.nombre.toLowerCase().includes("basica")) || dataServicios.find(s => s.nombre.toLowerCase().includes("afinacion"));
+              } else if (incoming.includes("frenos") && incoming.includes("plus")) {
+                matched = dataServicios.find(s => s.nombre.toLowerCase().includes("frenos") && s.nombre.toLowerCase().includes("plus")) || dataServicios.find(s => s.nombre.toLowerCase().includes("frenos"));
+              } else if (incoming.includes("frenos")) {
+                matched = dataServicios.find(s => s.nombre.toLowerCase().includes("frenos"));
+              } else if (incoming.includes("anticongelante") && incoming.includes("premium")) {
+                matched = dataServicios.find(s => s.nombre.toLowerCase().includes("anticongelante") && s.nombre.toLowerCase().includes("premium")) || dataServicios.find(s => s.nombre.toLowerCase().includes("anticongelante"));
+              } else if (incoming.includes("anticongelante")) {
+                matched = dataServicios.find(s => s.nombre.toLowerCase().includes("anticongelante"));
+              } else {
+                const palabrasClave = incoming.split(' ').filter(w => w.length > 4);
+                for (const w of palabrasClave) {
+                  const found = dataServicios.find(s => s.nombre.toLowerCase().includes(w));
+                  if (found) {
+                    matched = found;
+                    break;
+                  }
                 }
               }
             }
-          }
+            return matched ? matched.nombre : rawName;
+          };
 
-          if (matched && matched.nombre !== location.state.servicio) {
-            setForm(prev => ({
-              ...prev,
-              servicios: prev.servicios.map(s => s === location.state.servicio ? matched.nombre : s)
-            }));
-          }
+          const mapped = [...new Set(incomingList.map(matchServiceName))];
+          setForm(prev => ({
+            ...prev,
+            servicios: mapped,
+          }));
         }
 
       } catch (err) {
@@ -327,7 +347,7 @@ function FormularioCarro() {
       }
     };
     loadCatalogos();
-  }, [location.state?.servicio]);
+  }, [location.state?.servicio, location.state?.servicios]);
 
   // Cargar modelos cuando cambia la marca
   useEffect(() => {
@@ -362,286 +382,483 @@ function FormularioCarro() {
   }
 
   function handleExportarPDF() {
-    window.print();
+    const marcaObj = marca.find(m => String(m.idmarca ?? m.idMarcas ?? m.id) === String(form.idmarca));
+    const modeloObj = modelos.find(m => String(m.idmodelo ?? m.idModelos ?? m.id) === String(form.idmodelo));
+    const anioObj = anio.find(a => String(a.idanio || a.idAnio || a.id || a.value) === String(form.idanio));
+    const motorObj = motores.find(m => String(m.idmotor || m.idMotores || m.id || m.value) === String(form.idmotor));
+
+    const itemsTabla = [];
+    form.servicios.forEach((nombreServicio) => {
+      const s = serviciosDisponibles.find(sv => sv.nombre === nombreServicio);
+      if (!s) {
+        itemsTabla.push({
+          cantidad: 1,
+          descripcion: nombreServicio,
+          precioUnitario: 0,
+          importe: 0,
+        });
+        return;
+      }
+
+      const costoManoObra = Number(s.manoObra || s.mano_obra || s.manoobra || 0);
+      if (costoManoObra > 0) {
+        itemsTabla.push({
+          cantidad: 1,
+          descripcion: `Mano de obra — ${s.nombre}`,
+          precioUnitario: costoManoObra,
+          importe: costoManoObra,
+        });
+      }
+
+      if (s.refacciones && s.refacciones.length > 0) {
+        s.refacciones.forEach((ref) => {
+          const compatible = productosCompatibles.find(
+            pc => String(pc.idproductos || pc.idProductos) === String(ref.id)
+          );
+          if (form.idmodelo) {
+            if (compatible) {
+              const precioUnitario = Number(compatible.precio_unitario || 0);
+              const cantidad = Number(compatible.cantidad || ref.cantidad || 1);
+              itemsTabla.push({
+                cantidad,
+                descripcion: compatible.nombre || ref.nombre || `Refacción (${s.nombre})`,
+                precioUnitario,
+                importe: precioUnitario * cantidad,
+              });
+            }
+          } else {
+            const precioUnitario = Number(ref.precio_unitario || 0);
+            const cantidad = Number(ref.cantidad || 1);
+            itemsTabla.push({
+              cantidad,
+              descripcion: ref.nombre || `Refacción (${s.nombre})`,
+              precioUnitario,
+              importe: precioUnitario * cantidad,
+            });
+          }
+        });
+      } else {
+        const refEst = Number(s.refaccionesEstimadas || s.refacciones_estimadas || s.refaccionesestimadas || 0);
+        if (refEst > 0) {
+          itemsTabla.push({
+            cantidad: 1,
+            descripcion: `Refacciones estimadas — ${s.nombre}`,
+            precioUnitario: refEst,
+            importe: refEst,
+          });
+        }
+      }
+    });
+
+    const desglose = getDesglose();
+    const totalEstimado = getTotalEstimado();
+    const nombreCompleto = [currentUser?.name, currentUser?.lastname].filter(Boolean).join(' ') || contactoForm.nombre || '';
+
+    exportCotizacionPdf({
+      clienteNombre: nombreCompleto,
+      clienteTelefono: contactoForm.telefono || currentUser?.phone || '',
+      marcaNombre: marcaObj?.nombre || '',
+      modeloNombre: modeloObj?.nombre || '',
+      anioLabel: anioObj?.anio || anioObj?.nombre || form.idanio || '',
+      kilometraje: form.kilometraje || '',
+      motorLabel: motorObj?.nombre || motorObj?.tipo_motor || motorObj?.cilindrada || '',
+      placas: form.placa || '',
+      vin: '',
+      serviciosSeleccionados: form.servicios || [],
+      itemsTabla,
+      manoObra: desglose.manoObra,
+      refacciones: desglose.partes,
+      total: totalEstimado,
+      notas: contactoForm.notas || '',
+    });
   }
 
   if (loading) {
-    return <div className="p-8 text-center text-gray-600">Cargando formulario...</div>;
+    return (
+      <div className="min-h-screen bg-[#F6F8FC] flex items-center justify-center text-sm text-slate-500">
+        Cargando formulario...
+      </div>
+    );
   }
 
   return (
-    <div className="max-w-[1100px] mx-auto w-full px-4 text-left pb-16 pt-6">
-      <button
-        onClick={() => navigate(-1)}
-        className="text-blue-600 font-semibold flex items-center gap-2 mb-6 hover:underline"
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-4 h-4">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18" />
-        </svg>
-        Volver a servicios
-      </button>
+    <div className="min-h-screen bg-[#F6F8FC] flex flex-col text-left">
+      {/* Hero superior */}
+      <section className="bg-[#0F183D] text-white print:hidden">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-9">
+          <div className="flex items-center gap-2 text-xs text-slate-400 mb-3">
+            <Link to="/" className="hover:text-white transition-colors">Inicio</Link>
+            <span>/</span>
+            <Link to="/servicios" className="hover:text-white transition-colors">Cotizar</Link>
+            <span>/</span>
+            <span className="text-slate-200">Datos del vehículo</span>
+          </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_450px] gap-8 items-start">
-
-        {/* Columna Izquierda: Formulario */}
-        <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-200">
-          <h1 className="text-2xl font-bold text-gray-900 mb-2">Cotización</h1>
-          <p className="text-gray-500 mb-8 text-sm max-w-[400px]">
-            Completa los datos del vehículo para generar el estimado del servicio seleccionado.
-          </p>
-
-          <form onSubmit={handleSubmit} className="flex flex-col gap-6">
-
-            {/* Servicios Seleccionados */}
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">Servicios solicitados</label>
-              <div className="flex flex-wrap gap-2">
-                {form.servicios?.length === 0 ? (
-                  <span className="text-sm text-gray-400">Ningún servicio seleccionado</span>
-                ) : (
-                  form.servicios.map((s, idx) => (
-                    <div key={idx} className="flex items-center gap-2 bg-blue-50 border border-blue-200 text-blue-800 px-3 py-2 rounded-lg text-sm font-medium">
-                      <span>{s}</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setForm(prev => ({
-                            ...prev,
-                            servicios: prev.servicios.filter(serv => serv !== s)
-                          }));
-                        }}
-                        className="text-blue-500 hover:text-blue-700 bg-white rounded-full p-0.5 shadow-sm"
-                        title="Quitar servicio"
-                      >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
+              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
+                Tu cotización, a detalle
+              </h1>
+              <p className="text-sm text-slate-300 mt-2">
+                Completa los datos de tu vehículo y consulta el estimado de tu servicio.
+              </p>
             </div>
+            <div className="sm:text-right shrink-0">
+              <div className="text-2xl sm:text-3xl font-bold text-white leading-none">30+</div>
+              <div className="text-xs text-slate-400 mt-1">años cuidando tu vehículo</div>
+            </div>
+          </div>
+        </div>
+      </section>
 
-            {/* Año y Marca */}
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Año</label>
-                <select
-                  name="idanio"
-                  value={form.idanio}
-                  onChange={handleChange}
-                  className="w-full p-3 border border-gray-300 rounded-lg text-sm bg-white"
-                >
-                  <option value="">Selecciona un año</option>
-                  {anio.map((year) => {
-                    const id = year.idAnio ?? year.idanio ?? year.id ?? year.value;
-                    const label = year.anio ?? year.nombre ?? id;
-                    return <option key={id} value={id}>{label}</option>;
-                  })}
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Marca</label>
-                <select
-                  name="idmarca"
-                  value={form.idmarca}
-                  onChange={handleChange}
-                  className="w-full p-3 border border-gray-300 rounded-lg text-sm bg-white"
-                >
-                  <option value="">Selecciona una marca</option>
-                  {marca.map((marc) => {
-                    const id = marc.idmarca ?? marc.idMarcas ?? marc.id;
-                    return <option key={id} value={id}>{marc.nombre}</option>;
-                  })}
-                </select>
-              </div>
-            </div>
+      {/* Contenido principal */}
+      <main className="flex-1 max-w-[1200px] mx-auto w-full px-4 sm:px-6 py-7">
+        {/* Sub-barra: Volver + Stepper */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 print:hidden">
+          <button
+            type="button"
+            onClick={() => navigate("/servicios")}
+            className="text-[#1D64F2] font-semibold text-xs sm:text-sm flex items-center gap-1.5 hover:underline w-fit"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.2} stroke="currentColor" className="w-4 h-4">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18" />
+            </svg>
+            Volver a servicios
+          </button>
 
-            {/* Modelo y Motor */}
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Modelo</label>
-                <select
-                  name="idmodelo"
-                  value={form.idmodelo}
-                  onChange={handleChange}
-                  className="w-full p-3 border border-gray-300 rounded-lg text-sm bg-white disabled:bg-gray-50"
-                  required
-                  disabled={!form.idmarca}
-                >
-                  <option value="">Selecciona un modelo</option>
-                  {modelos.map((modelo) => {
-                    const id = modelo.idmodelo ?? modelo.idModelos ?? modelo.id;
-                    return <option key={id} value={id}>{modelo.nombre}</option>;
-                  })}
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Motor</label>
-                <select
-                  name="idmotor"
-                  value={form.idmotor}
-                  onChange={handleChange}
-                  className="w-full p-3 border border-gray-300 rounded-lg text-sm bg-white"
-                >
-                  <option value="">Selecciona un motor</option>
-                  {motores.map((motor) => {
-                    const id = motor.idmotor ?? motor.idMotores ?? motor.id ?? motor.value;
-                    const label = motor.nombre ?? motor.tipo_motor ?? motor.cilindrada ?? id;
-                    return <option key={id} value={id}>{label}</option>;
-                  })}
-                </select>
-              </div>
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="w-5 h-5 rounded-full bg-[#DCE8FF] text-[#1D64F2] flex items-center justify-center">
+                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              </span>
+              <span className="text-slate-400 font-medium">Servicio</span>
             </div>
-
-            {/* Kilometraje */}
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">Kilometraje</label>
-              <div className="relative">
-                <input
-                  type="text"
-                  name="kilometraje"
-                  value={form.kilometraje}
-                  onChange={handleChange}
-                  placeholder="Ingresa el kilometraje aproximado"
-                  className="w-full p-3 border border-gray-300 rounded-lg text-sm bg-white pr-10"
-                />
-                <div className="absolute inset-y-0 right-3 flex items-center pointer-events-none text-gray-400">
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12V8.25z" />
-                  </svg>
-                </div>
-              </div>
+            <div className="flex items-center gap-2">
+              <span className="w-5 h-5 rounded-full bg-[#1D64F2] text-white font-bold flex items-center justify-center text-[11px]">
+                2
+              </span>
+              <span className="text-slate-900 font-semibold">Datos del vehículo</span>
             </div>
-
-            {/* Más Servicios (Abajo) */}
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">Seleccionar más servicios</label>
-              {serviciosDisponibles.length === 0 ? (
-                <p className="text-sm text-gray-400 italic">Cargando servicios...</p>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-1 custom-scrollbar">
-                  {serviciosDisponibles
-                    .filter(s => !form.servicios?.includes(s.nombre))
-                    .map((s) => (
-                      <label key={s.id} className="flex items-center gap-2 p-2.5 border rounded-lg cursor-pointer transition-colors border-gray-200 hover:bg-gray-50 bg-white">
-                        <input
-                          type="checkbox"
-                          className="rounded text-blue-600 focus:ring-blue-500"
-                          checked={false}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setForm(prev => ({
-                                ...prev,
-                                servicios: [...(prev.servicios || []), s.nombre]
-                              }));
-                            }
-                          }}
-                        />
-                        <span className="text-sm font-medium text-gray-800">
-                          {s.nombre}
-                        </span>
-                      </label>
-                    ))}
-                  {serviciosDisponibles.filter(s => !form.servicios?.includes(s.nombre)).length === 0 && (
-                    <p className="text-sm text-gray-500 col-span-2">Has seleccionado todos los servicios disponibles.</p>
-                  )}
-                </div>
-              )}
+            <div className="flex items-center gap-2">
+              <span className="w-5 h-5 rounded-full bg-slate-200/80 text-slate-500 font-bold flex items-center justify-center text-[11px]">
+                3
+              </span>
+              <span className="text-slate-400 font-medium">Cotización</span>
             </div>
-
-            {/* Botones */}
-            <div className="flex gap-3 mt-6 print:hidden">
-              <button type="button" onClick={handleExportarPDF} className="flex-1 bg-[#1A56DB] text-white px-4 py-3 rounded-lg font-semibold hover:bg-blue-700 transition-colors flex items-center justify-center gap-2">
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m.75 12l3 3m0 0l3-3m-3 3v-6m-1.5-9H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg>
-                Exportar en PDF
-              </button>
-              <button type="button" onClick={() => setIsModalOpen(true)} className="flex-1 bg-[#10b981] text-white font-semibold px-4 py-3 rounded-lg hover:bg-emerald-600 transition-colors shadow-sm">
-                Agendar servicio
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate(-1)}
-                className="flex-[0.7] bg-gray-200 text-gray-700 font-semibold px-4 py-3 rounded-lg hover:bg-gray-300 transition-colors"
-              >
-                Volver
-              </button>
-            </div>
-          </form>
+          </div>
         </div>
 
-        {/* Columna Derecha: Resumen y Cards */}
-        <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_410px] gap-6 items-start">
 
-          <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-200">
-            <div className="flex justify-between items-start mb-4">
-              <h2 className="text-xl font-bold text-gray-900">Resumen estimado</h2>
-              <span className="bg-blue-100 text-blue-800 text-xs font-semibold px-3 py-1 rounded-full">Cliente</span>
-            </div>
-            <p className="text-gray-500 mb-8 text-sm">
-              Vista previa para clientes antes de confirmar la cotización.
+          {/* Columna Izquierda: Formulario */}
+          <div className="bg-white p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200/80">
+            <h2 className="text-xl font-bold text-slate-900">Cotización</h2>
+            <p className="text-slate-500 mt-1 mb-6 text-xs sm:text-sm">
+              Completa los datos del vehículo para generar el estimado del servicio seleccionado.
             </p>
 
-            <div className="flex flex-col gap-4 text-sm text-gray-600 mb-10">
-              <div className="flex justify-between items-start gap-4">
-                <span>Servicios</span>
-                <span className="font-semibold text-gray-900 text-right">
-                  {form.servicios?.filter(name => serviciosDisponibles.some(s => s.nombre === name)).length > 0
-                    ? form.servicios.filter(name => serviciosDisponibles.some(s => s.nombre === name)).join(', ')
-                    : 'Servicio General'}
+            <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+
+              {/* Servicios Seleccionados */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-2">Servicios solicitados</label>
+                <div className="flex flex-wrap gap-2">
+                  {form.servicios?.length === 0 ? (
+                    <span className="text-xs text-slate-400">Ningún servicio seleccionado</span>
+                  ) : (
+                    form.servicios.map((s, idx) => (
+                      <div key={idx} className="flex items-center gap-2 bg-[#EEF4FF] border border-[#CFE0FF] text-[#1D64F2] px-3 py-1.5 rounded-lg text-xs font-semibold">
+                        <span>{s}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setForm(prev => ({
+                              ...prev,
+                              servicios: prev.servicios.filter(serv => serv !== s)
+                            }));
+                          }}
+                          className="text-[#1D64F2] hover:text-blue-800 transition-colors"
+                          title="Quitar servicio"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="border-t border-slate-100 pt-5">
+                <h3 className="text-sm font-bold text-slate-900 mb-4">Datos del vehículo</h3>
+
+                {/* Año y Marca */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">Año</label>
+                    <select
+                      name="idanio"
+                      value={form.idanio}
+                      onChange={handleChange}
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm text-slate-700 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                    >
+                      <option value="">Selecciona un año</option>
+                      {anio.map((year) => {
+                        const id = year.idAnio ?? year.idanio ?? year.id ?? year.value;
+                        const label = year.anio ?? year.nombre ?? id;
+                        return <option key={id} value={id}>{label}</option>;
+                      })}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">Marca</label>
+                    <select
+                      name="idmarca"
+                      value={form.idmarca}
+                      onChange={handleChange}
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm text-slate-700 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                    >
+                      <option value="">Selecciona una marca</option>
+                      {marca.map((marc) => {
+                        const id = marc.idmarca ?? marc.idMarcas ?? marc.id;
+                        return <option key={id} value={id}>{marc.nombre}</option>;
+                      })}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Modelo y Motor */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">Modelo</label>
+                    <select
+                      name="idmodelo"
+                      value={form.idmodelo}
+                      onChange={handleChange}
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm text-slate-700 bg-white disabled:bg-slate-50 disabled:text-slate-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                      required
+                      disabled={!form.idmarca}
+                    >
+                      <option value="">Selecciona un modelo</option>
+                      {modelos.map((modelo) => {
+                        const id = modelo.idmodelo ?? modelo.idModelos ?? modelo.id;
+                        return <option key={id} value={id}>{modelo.nombre}</option>;
+                      })}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">Motor</label>
+                    <select
+                      name="idmotor"
+                      value={form.idmotor}
+                      onChange={handleChange}
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm text-slate-700 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                    >
+                      <option value="">Selecciona un motor</option>
+                      {motores.map((motor) => {
+                        const id = motor.idmotor ?? motor.idMotores ?? motor.id ?? motor.value;
+                        const label = motor.nombre ?? motor.tipo_motor ?? motor.cilindrada ?? id;
+                        return <option key={id} value={id}>{label}</option>;
+                      })}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Kilometraje */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Kilometraje</label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      name="kilometraje"
+                      value={form.kilometraje}
+                      onChange={handleChange}
+                      placeholder="Ingresa el kilometraje aproximado"
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm text-slate-700 bg-white pr-12 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                    />
+                    <span className="absolute inset-y-0 right-3.5 flex items-center pointer-events-none text-xs font-medium text-slate-400">
+                      km
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Más Servicios (Abajo) */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-2">Seleccionar más servicios</label>
+                {serviciosDisponibles.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">Cargando servicios...</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-40 overflow-y-auto pr-1 custom-scrollbar">
+                    {serviciosDisponibles
+                      .filter(s => !form.servicios?.includes(s.nombre))
+                      .map((s) => (
+                        <label key={s.id} className="flex items-center gap-2.5 px-3.5 py-2.5 border border-slate-200 rounded-xl cursor-pointer transition-colors hover:bg-slate-50 bg-white">
+                          <input
+                            type="checkbox"
+                            className="rounded border-slate-300 text-[#1D64F2] focus:ring-blue-500"
+                            checked={false}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setForm(prev => ({
+                                  ...prev,
+                                  servicios: [...(prev.servicios || []), s.nombre]
+                                }));
+                              }
+                            }}
+                          />
+                          <span className="text-xs font-medium text-slate-700">
+                            {s.nombre}
+                          </span>
+                        </label>
+                      ))}
+                    {serviciosDisponibles.filter(s => !form.servicios?.includes(s.nombre)).length === 0 && (
+                      <p className="text-xs text-slate-500 col-span-2">Has seleccionado todos los servicios disponibles.</p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Botones */}
+              <div className="border-t border-slate-100 pt-5 flex flex-wrap sm:flex-nowrap gap-3 print:hidden">
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(true)}
+                  className="flex-1 bg-[#1D64F2] hover:bg-blue-700 text-white font-semibold text-sm px-4 py-3 rounded-xl transition-colors shadow-sm flex items-center justify-center gap-2"
+                >
+                  <span>Agendar servicio</span>
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportarPDF}
+                  className="flex-1 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 font-semibold text-sm px-4 py-3 rounded-xl transition-colors flex items-center justify-center"
+                >
+                  Exportar en PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate("/servicios")}
+                  className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold text-sm px-5 py-3 rounded-xl transition-colors"
+                >
+                  Volver
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Columna Derecha: Resumen y Beneficios */}
+          <div className="flex flex-col gap-6">
+
+            <div className="bg-white p-6 sm:p-7 rounded-2xl shadow-sm border border-slate-200/80">
+              <div className="flex justify-between items-center mb-1.5">
+                <h2 className="text-lg font-bold text-slate-900">Resumen estimado</h2>
+                <span className="bg-[#EEF4FF] text-[#1D64F2] text-[11px] font-semibold px-3 py-1 rounded-full">
+                  Cliente
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span>Tiempo estimado</span>
-                <span className="font-semibold text-gray-900">2 a 3 horas</span>
+              <p className="text-slate-500 text-xs">
+                Vista previa antes de confirmar tu cotización.
+              </p>
+
+              <div className="border-t border-slate-100 my-5" />
+
+              <div className="flex flex-col gap-3.5 text-xs text-slate-500">
+                <div className="flex justify-between items-start gap-4">
+                  <span>Servicios</span>
+                  <span className="font-semibold text-slate-900 text-right">
+                    {form.servicios?.filter(name => serviciosDisponibles.some(s => s.nombre === name)).length > 0
+                      ? form.servicios.filter(name => serviciosDisponibles.some(s => s.nombre === name)).join(', ')
+                      : (form.servicios?.[0] || 'Servicio General')}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Tiempo estimado</span>
+                  <span className="font-semibold text-slate-900">2 a 3 horas</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Refacciones</span>
+                  <span className="font-semibold text-slate-900 text-right">
+                    {getDesglose().tieneRefacciones ? 'Incluidas' : 'No requiere'}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Mano de obra</span>
+                  <span className="font-semibold text-slate-900">${getDesglose().manoObra.toLocaleString()} MXN</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Partes y consumibles</span>
+                  <span className="font-semibold text-slate-900">${getDesglose().partes.toLocaleString()} MXN</span>
+                </div>
               </div>
-              <div className="flex justify-between">
-                <span>Refacciones</span>
-                <span className="font-semibold text-gray-900 text-right">{getDesglose().tieneRefacciones ? 'Incluidas' : 'No requiere'}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Mano de obra</span>
-                <span className="font-semibold text-gray-900">${getDesglose().manoObra} MXN</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Partes y consumibles</span>
-                <span className="font-semibold text-gray-900">${getDesglose().partes} MXN</span>
+
+              <div className="border-t border-slate-100 mt-5 pt-5">
+                <div className="text-xs font-semibold text-slate-700 mb-1">Total estimado</div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-3xl font-extrabold text-[#1D64F2] tracking-tight">
+                    ${getTotalEstimado().toLocaleString()}
+                  </span>
+                  <span className="text-xs font-semibold text-slate-500">MXN</span>
+                </div>
+
+                <div className="mt-4 bg-[#F4F6FA] border border-slate-200/70 rounded-xl p-3.5 text-[11px] text-slate-500 leading-relaxed">
+                  El total puede ajustarse tras la revisión física del vehículo. Puedes consultar esta cotización y decidir si agendas la cita.
+                </div>
               </div>
             </div>
 
-            <div className="border-t border-gray-100 pt-6">
-              <div className="flex justify-between items-center mb-3">
-                <span className="text-gray-700 font-semibold">Total estimado</span>
-                <span className="text-3xl font-light text-[#1A56DB]">${getTotalEstimado()} MXN</span>
+            {/* Todo sobre tu vehículo */}
+            <div className="px-1 print:hidden">
+              <h3 className="text-xs font-bold text-slate-900 mb-3.5">
+                Todo sobre tu vehículo, en un solo lugar
+              </h3>
+              <div className="space-y-3.5">
+                <div className="flex items-start gap-3">
+                  <span className="text-[11px] font-bold text-[#1D64F2] mt-0.5">01</span>
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">Mis citas</div>
+                    <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                      Revisa próximas citas, fechas disponibles y estado de atención.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <span className="text-[11px] font-bold text-[#1D64F2] mt-0.5">02</span>
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">Reportes del vehículo</div>
+                    <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                      Acceso de solo lectura al historial y a lo realizado en cada visita al taller.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <span className="text-[11px] font-bold text-[#1D64F2] mt-0.5">03</span>
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">Acceso seguro</div>
+                    <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                      Inicia sesión con correo y contraseña usando la autenticación principal de la plataforma.
+                    </p>
+                  </div>
+                </div>
               </div>
-              <p className="text-xs text-gray-400">
-                El total puede ajustarse tras la revisión física del vehículo. El cliente puede consultar esta cotización y decidir si agenda la cita.
-              </p>
             </div>
+
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="bg-blue-50/50 p-4 rounded-xl border border-blue-100">
-              <h3 className="text-sm font-semibold text-gray-900 mb-1">Mis citas</h3>
-              <p className="text-xs text-gray-500 leading-relaxed">
-                El cliente puede revisar próximas citas, fechas disponibles y estado de atención.
-              </p>
-            </div>
-            <div className="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100">
-              <h3 className="text-sm font-semibold text-gray-900 mb-1">Reportes del vehículo</h3>
-              <p className="text-xs text-gray-500 leading-relaxed">
-                Acceso de solo lectura al historial y a lo realizado en cada visita al taller.
-              </p>
-            </div>
-            <div className="bg-blue-50/50 p-4 rounded-xl border border-blue-100">
-              <h3 className="text-sm font-semibold text-gray-900 mb-1">Acceso seguro</h3>
-              <p className="text-xs text-gray-500 leading-relaxed">
-                Login con correo y contraseña usando la autenticación principal de la plataforma.
-              </p>
-            </div>
-          </div>
-
         </div>
-      </div>
+      </main>
+
+      {/* Footer */}
+      <footer className="border-t border-slate-200/80 bg-[#F6F8FC] mt-8 print:hidden">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-slate-600">Autoservicio San Jorge</span>
+          <span className="text-slate-400">
+            Mecánica general · Frenos y suspensión · Electricidad y diagnóstico
+          </span>
+        </div>
+      </footer>
 
       {/* Modal: Agendar Servicio */}
       {isModalOpen && (
