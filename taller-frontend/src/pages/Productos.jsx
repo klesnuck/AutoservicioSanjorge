@@ -1,20 +1,27 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import AdminLayout from '../layouts/AdminLayout';
 import { useToast } from '../components/Toast';
-import { fetchProductos, createProducto, updateProducto, deleteProducto } from '../utils/api';
+import { fetchProductos, fetchCategoriasProducto, createProducto, updateProducto, deleteProducto } from '../utils/api';
+
+const PAGE_SIZE = 50;
 
 export default function Productos() {
   const toast = useToast();
   const [productos, setProductos] = useState([]);
+  const [categoriasCatalogo, setCategoriasCatalogo] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [busqueda, setBusqueda] = useState('');
+  const [pagina, setPagina] = useState(1);
   const [nuevo, setNuevo] = useState({
     id: null,
     nombre: '',
     marca: '',
     categoria: '',
+    precio_unitario: '',
     precio_venta: '',
     stock_minimo: '',
     stock_actual: 0,
+    cantidad_comprada: 0,
     sku: '',
     ubicacion_almacen: '',
   });
@@ -30,8 +37,12 @@ export default function Productos() {
 
   const loadProductos = async () => {
     try {
-      const data = await fetchProductos();
-      setProductos(data || []);
+      const [data, cats] = await Promise.all([
+        fetchProductos().catch(() => []),
+        fetchCategoriasProducto().catch(() => []),
+      ]);
+      setProductos(Array.isArray(data) ? data : []);
+      setCategoriasCatalogo(Array.isArray(cats) ? cats : []);
     } catch (err) {
       console.error('Error cargando productos:', err);
       setProductos([]);
@@ -48,8 +59,8 @@ export default function Productos() {
     setIsNuevaCategoria(false);
     setIsNuevaMarca(false);
     setNuevo({
-      id: null, nombre: '', marca: '', categoria: '', precio_venta: '',
-      stock_minimo: '', stock_actual: 0, sku: '', ubicacion_almacen: '',
+      id: null, nombre: '', marca: '', categoria: '', precio_unitario: '', precio_venta: '',
+      stock_minimo: '', stock_actual: 0, cantidad_comprada: 0, sku: '', ubicacion_almacen: '',
     });
   };
 
@@ -61,9 +72,10 @@ export default function Productos() {
         marca: nuevo.marca,
         categoria: nuevo.categoria,
         precio_venta: Number(nuevo.precio_venta) || 0,
-        precio_unitario: Number(nuevo.precio_venta) || 0, // use venta as cost basis
+        precio_unitario: Number(nuevo.precio_unitario || nuevo.precio_venta) || 0,
         stock_minimo: Number(nuevo.stock_minimo) || 0,
         stock_actual: editando ? Number(nuevo.stock_actual) || 0 : 0,
+        cantidad_comprada: Number(nuevo.cantidad_comprada) || 0,
         sku: nuevo.sku || '',
         ubicacion_almacen: nuevo.ubicacion_almacen || '',
       };
@@ -90,9 +102,11 @@ export default function Productos() {
       nombre: p.nombre || '',
       marca: p.marca || '',
       categoria: p.categoria || '',
-      precio_venta: p.precio_venta || '',
-      stock_minimo: p.stock_minimo || '',
+      precio_unitario: p.precio_unitario ?? '',
+      precio_venta: p.precio_venta ?? '',
+      stock_minimo: p.stock_minimo ?? '',
       stock_actual: p.stock_actual || 0,
+      cantidad_comprada: p.cantidad_comprada || 0,
       sku: p.sku || '',
       ubicacion_almacen: p.ubicacion_almacen || '',
     });
@@ -132,18 +146,43 @@ export default function Productos() {
   };
 
   // Stats calculadas desde datos reales
-  const totalStock = productos.reduce((acc, p) => acc + Number(p.stock_actual || 0), 0);
-  const totalValue = productos.reduce((acc, p) => acc + (Number(p.stock_actual || 0) * Number(p.precio_venta || 0)), 0);
-  const lowStockCount = productos.filter(p => Number(p.stock_actual || 0) < Number(p.stock_minimo || 0)).length;
+  const totalStock = useMemo(() => productos.reduce((acc, p) => acc + Number(p.stock_actual || 0), 0), [productos]);
+  const totalValue = useMemo(() => productos.reduce((acc, p) => acc + (Number(p.stock_actual || 0) * Number(p.precio_venta || 0)), 0), [productos]);
+  const lowStockCount = useMemo(() => productos.filter(p => Number(p.stock_actual || 0) < Number(p.stock_minimo || 0)).length, [productos]);
 
-  // Categorías y Marcas únicas del backend
-  const categoriasUnicas = [...new Set(productos.map(p => p.categoria).filter(Boolean))];
-  const categoriasBotones = ['Todas', ...categoriasUnicas];
-  const marcasUnicas = [...new Set(productos.map(p => p.marca).filter(Boolean))];
+  // Categorías (catálogo de BD + productos) y Marcas únicas
+  const categoriasUnicas = useMemo(() => {
+    const set = new Set([
+      ...categoriasCatalogo.map(c => c.nombre).filter(Boolean),
+      ...productos.map(p => p.categoria).filter(Boolean),
+    ]);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [categoriasCatalogo, productos]);
 
-  const productosFiltrados = productos
-    .filter(p => categoriaFiltro === 'Todas' || p.categoria === categoriaFiltro)
-    .filter(p => !soloBajoStock || Number(p.stock_actual || 0) < Number(p.stock_minimo || 0));
+  const marcasUnicas = useMemo(() => {
+    return [...new Set(productos.map(p => p.marca).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  }, [productos]);
+
+  const productosFiltrados = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    return productos
+      .filter(p => categoriaFiltro === 'Todas' || p.categoria === categoriaFiltro)
+      .filter(p => !soloBajoStock || Number(p.stock_actual || 0) < Number(p.stock_minimo || 0))
+      .filter(p =>
+        !q ||
+        (p.nombre || '').toLowerCase().includes(q) ||
+        (p.sku || '').toLowerCase().includes(q) ||
+        (p.marca || '').toLowerCase().includes(q) ||
+        (p.ubicacion_almacen || '').toLowerCase().includes(q)
+      );
+  }, [productos, categoriaFiltro, soloBajoStock, busqueda]);
+
+  const totalPaginas = Math.max(1, Math.ceil(productosFiltrados.length / PAGE_SIZE));
+  const paginaSegura = Math.min(pagina, totalPaginas);
+  const productosPaginados = useMemo(() => {
+    const start = (paginaSegura - 1) * PAGE_SIZE;
+    return productosFiltrados.slice(start, start + PAGE_SIZE);
+  }, [productosFiltrados, paginaSegura]);
 
   return (
     <AdminLayout activeTab="productos">
@@ -186,21 +225,29 @@ export default function Productos() {
           </div>
         </div>
 
-        {/* Categories */}
-        <div className="flex justify-between items-center bg-white p-2 rounded-xl border border-gray-200 shadow-sm mb-6 overflow-x-auto">
-          <div className="flex gap-1 min-w-max">
-            {categoriasBotones.map(cat => (
-              <button
-                key={cat}
-                onClick={() => setCategoriaFiltro(cat)}
-                className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${categoriaFiltro === cat ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}
-              >
-                {cat === 'Todas' ? 'Todas las categorías' : cat}
-              </button>
-            ))}
+        {/* Filtros: Buscador, Categorías y Bajo stock */}
+        <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between bg-white p-3 rounded-xl border border-gray-200 shadow-sm mb-6">
+          <div className="flex flex-col sm:flex-row gap-3 flex-1">
+            <input
+              type="text"
+              value={busqueda}
+              onChange={(e) => { setBusqueda(e.target.value); setPagina(1); }}
+              placeholder="Buscar por nombre, SKU, marca o almacén..."
+              className="flex-1 px-3.5 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+            />
+            <select
+              value={categoriaFiltro}
+              onChange={(e) => { setCategoriaFiltro(e.target.value); setPagina(1); }}
+              className="px-3.5 py-2 border border-gray-200 rounded-lg text-sm bg-white text-gray-700 font-medium focus:ring-2 focus:ring-blue-500 outline-none sm:max-w-xs"
+            >
+              <option value="Todas">Todas las categorías ({categoriasUnicas.length})</option>
+              {categoriasUnicas.map(cat => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+            </select>
           </div>
-          <label className="flex items-center gap-2 pr-4 text-sm text-gray-600 cursor-pointer whitespace-nowrap ml-4">
-            <input type="checkbox" className="rounded" checked={soloBajoStock} onChange={(e) => setSoloBajoStock(e.target.checked)} />
+          <label className="flex items-center gap-2 px-2 text-sm text-gray-600 cursor-pointer whitespace-nowrap">
+            <input type="checkbox" className="rounded" checked={soloBajoStock} onChange={(e) => { setSoloBajoStock(e.target.checked); setPagina(1); }} />
             Solo mostrar bajo stock
           </label>
         </div>
@@ -209,10 +256,36 @@ export default function Productos() {
         {loading ? (
           <div className="text-center text-gray-500 py-12">Cargando productos...</div>
         ) : productosFiltrados.length === 0 ? (
-          <div className="text-center text-gray-400 py-12">No hay productos registrados.</div>
+          <div className="text-center text-gray-400 py-12">No hay productos que coincidan con los filtros.</div>
         ) : (
           <div className="space-y-4">
-            {productosFiltrados.map(p => {
+            <div className="flex flex-wrap items-center justify-between text-xs text-gray-500 px-1">
+              <span>
+                Mostrando {(paginaSegura - 1) * PAGE_SIZE + 1}–{Math.min(paginaSegura * PAGE_SIZE, productosFiltrados.length)} de {productosFiltrados.length.toLocaleString()} productos
+              </span>
+              {totalPaginas > 1 && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={paginaSegura <= 1}
+                    onClick={() => setPagina(p => Math.max(1, p - 1))}
+                    className="px-3 py-1 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 font-semibold"
+                  >
+                    Anterior
+                  </button>
+                  <span className="font-semibold text-gray-700">Página {paginaSegura} / {totalPaginas}</span>
+                  <button
+                    type="button"
+                    disabled={paginaSegura >= totalPaginas}
+                    onClick={() => setPagina(p => Math.min(totalPaginas, p + 1))}
+                    className="px-3 py-1 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 font-semibold"
+                  >
+                    Siguiente
+                  </button>
+                </div>
+              )}
+            </div>
+            {productosPaginados.map(p => {
               const stockActual = Number(p.stock_actual || 0);
               const stockMinimo = Number(p.stock_minimo || 0);
               const stockRatio = stockMinimo > 0 ? (stockActual / stockMinimo) * 100 : 100;
@@ -247,7 +320,7 @@ export default function Productos() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">
                     <div>
                       <div className="text-[11px] text-gray-500 mb-1 font-medium">Stock actual</div>
                       <div className="text-2xl font-medium text-gray-900 leading-none">{stockActual}</div>
@@ -257,8 +330,16 @@ export default function Productos() {
                       <div className="text-sm text-gray-900 mt-1">{stockMinimo}</div>
                     </div>
                     <div>
+                      <div className="text-[11px] text-gray-500 mb-1 font-medium">Cant. comprada</div>
+                      <div className="text-sm text-gray-900 mt-1">{Number(p.cantidad_comprada || 0)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-gray-500 mb-1 font-medium">Precio compra</div>
+                      <div className="text-sm text-gray-800 font-semibold mt-1">${Number(p.precio_unitario || 0).toLocaleString()}</div>
+                    </div>
+                    <div>
                       <div className="text-[11px] text-gray-500 mb-1 font-medium">Precio venta</div>
-                      <div className="text-sm text-blue-600 font-bold mt-1">${p.precio_venta || 0}</div>
+                      <div className="text-sm text-blue-600 font-bold mt-1">${Number(p.precio_venta || 0).toLocaleString()}</div>
                     </div>
                     <div>
                       <div className="text-[11px] text-gray-500 mb-1 font-medium">Ubicación</div>
@@ -407,7 +488,12 @@ export default function Productos() {
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-sm font-semibold text-gray-700 mb-1.5">Precio de compra (MXN)</label>
+                    <input type="number" step="0.01" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                      value={nuevo.precio_unitario} onChange={e => setNuevo({ ...nuevo, precio_unitario: e.target.value })} placeholder="180.00" />
+                  </div>
                   <div>
                     <label className="block text-sm font-semibold text-gray-700 mb-1.5">Precio de venta (MXN) <span className="text-red-500">*</span></label>
                     <input type="number" step="0.01" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" required
@@ -416,7 +502,7 @@ export default function Productos() {
                   <div>
                     <label className="block text-sm font-semibold text-gray-700 mb-1.5">Ubicación en almacén</label>
                     <input type="text" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                      value={nuevo.ubicacion_almacen} onChange={e => setNuevo({ ...nuevo, ubicacion_almacen: e.target.value })} placeholder="Estante A-3" />
+                      value={nuevo.ubicacion_almacen} onChange={e => setNuevo({ ...nuevo, ubicacion_almacen: e.target.value })} placeholder="Tienda - Estante A-3" />
                   </div>
                 </div>
               </form>

@@ -33,7 +33,7 @@ const getServicios = async (req, res) => {
     // Obtener refacciones base y vehículos configurados (con sus refacciones) para cada servicio
     const result = await Promise.all(servicios.map(async (srv) => {
       const { rows: refacciones } = await pool.query(`
-        SELECT p.idProductos as id, p.nombre, COALESCE(p.precio_unitario, p.precio_venta, 0) AS precio_unitario, phs.cantidad
+        SELECT p.idProductos as id, p.nombre, COALESCE(NULLIF(p.precio_venta, 0), p.precio_unitario, 0) AS precio_unitario, phs.cantidad
         FROM Productos_has_Servicios phs
         JOIN Productos p ON phs.idProductos = p.idProductos
         WHERE phs.idServicios = $1
@@ -67,7 +67,7 @@ const getServicios = async (req, res) => {
           SELECT
             p.idproductos AS id,
             p.nombre,
-            COALESCE(p.precio_unitario, p.precio_venta, 0) AS precio_unitario,
+            COALESCE(NULLIF(p.precio_venta, 0), p.precio_unitario, 0) AS precio_unitario,
             svr.cantidad
           FROM servicio_vehiculo_refacciones svr
           JOIN productos p ON svr.idproductos = p.idproductos

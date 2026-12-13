@@ -112,6 +112,7 @@ export const fetchMotores = () => request('/api/catalogo/motores');
 
 // ─── Productos ────────────────────────────────────────────────────────────────
 export const fetchProductos = () => request('/api/productos');
+export const fetchCategoriasProducto = () => request('/api/productos/categorias');
 export const createProducto = (data) => request('/api/productos', {
   method: 'POST',
   body: JSON.stringify(data),

@@ -42,6 +42,8 @@ export default function AdminServicios() {
   });
   const [assocRefacciones, setAssocRefacciones] = useState([]);
   const [assocProdId, setAssocProdId] = useState('');
+  const [assocProdSearch, setAssocProdSearch] = useState('');
+  const [showAssocDropdown, setShowAssocDropdown] = useState(false);
   const [assocProdCant, setAssocProdCant] = useState(1);
   const [editingAssocId, setEditingAssocId] = useState(null);
 
@@ -57,6 +59,8 @@ export default function AdminServicios() {
     refacciones: [],
   });
   const [refaccionSeleccionada, setRefaccionSeleccionada] = useState('');
+  const [modalProdSearch, setModalProdSearch] = useState('');
+  const [showModalProdDropdown, setShowModalProdDropdown] = useState(false);
   const [cantidadRefaccion, setCantidadRefaccion] = useState(1);
 
   // Modal de Compatibilidad de Refacciones
@@ -167,10 +171,40 @@ export default function AdminServicios() {
 
   const precioCalculadoAssoc = manoObraBase + subtotalAssocRefacciones;
 
+  // Resultados filtrados para el buscador de refacciones del vehículo (máx 25)
+  const assocProdMatches = useMemo(() => {
+    const q = assocProdSearch.trim().toLowerCase();
+    if (!q) return productos.slice(0, 20);
+    return productos
+      .filter(
+        (p) =>
+          (p.nombre || '').toLowerCase().includes(q) ||
+          (p.sku || '').toLowerCase().includes(q) ||
+          (p.marca || '').toLowerCase().includes(q)
+      )
+      .slice(0, 25);
+  }, [productos, assocProdSearch]);
+
+  // Resultados filtrados para el buscador de refacciones del modal de servicio (máx 25)
+  const modalProdMatches = useMemo(() => {
+    const q = modalProdSearch.trim().toLowerCase();
+    if (!q) return productos.slice(0, 20);
+    return productos
+      .filter(
+        (p) =>
+          (p.nombre || '').toLowerCase().includes(q) ||
+          (p.sku || '').toLowerCase().includes(q) ||
+          (p.marca || '').toLowerCase().includes(q)
+      )
+      .slice(0, 25);
+  }, [productos, modalProdSearch]);
+
   const resetAssocForm = () => {
     setAssocForm({ vehiculoKey: '', idAnio: '', idMotores: '' });
     setAssocRefacciones([]);
     setAssocProdId('');
+    setAssocProdSearch('');
+    setShowAssocDropdown(false);
     setAssocProdCant(1);
     setEditingAssocId(null);
   };
@@ -183,7 +217,7 @@ export default function AdminServicios() {
     );
     if (!prod) return;
     const prodId = Number(prod.idproductos ?? prod.idProductos);
-    const precioUnit = Number(prod.precio_unitario ?? prod.precio_venta ?? 0);
+    const precioUnit = Number(prod.precio_venta || prod.precio_unitario || 0);
 
     setAssocRefacciones((prev) => {
       const exists = prev.find((r) => Number(r.id) === prodId);
@@ -205,6 +239,8 @@ export default function AdminServicios() {
       ];
     });
     setAssocProdId('');
+    setAssocProdSearch('');
+    setShowAssocDropdown(false);
     setAssocProdCant(1);
   };
 
@@ -298,6 +334,8 @@ export default function AdminServicios() {
       refacciones: [],
     });
     setRefaccionSeleccionada('');
+    setModalProdSearch('');
+    setShowModalProdDropdown(false);
     setCantidadRefaccion(1);
     setShowModal(true);
   };
@@ -313,6 +351,8 @@ export default function AdminServicios() {
       refacciones: Array.isArray(servicio.refacciones) ? servicio.refacciones : [],
     });
     setRefaccionSeleccionada('');
+    setModalProdSearch('');
+    setShowModalProdDropdown(false);
     setCantidadRefaccion(1);
     setShowModal(true);
   };
@@ -347,13 +387,15 @@ export default function AdminServicios() {
           {
             id: prodId,
             nombre: prod.nombre,
-            precio_unitario: Number(prod.precio_unitario ?? prod.precio_venta ?? 0),
+            precio_unitario: Number(prod.precio_venta || prod.precio_unitario || 0),
             cantidad: Number(cantidadRefaccion),
           },
         ],
       }));
     }
     setRefaccionSeleccionada('');
+    setModalProdSearch('');
+    setShowModalProdDropdown(false);
     setCantidadRefaccion(1);
   };
 
@@ -794,22 +836,92 @@ export default function AdminServicios() {
                           REFACCIONES PARA ESTE VEHÍCULO
                         </label>
                         <div className="flex flex-col sm:flex-row gap-2">
-                          <select
-                            value={assocProdId}
-                            onChange={(e) => setAssocProdId(e.target.value)}
-                            className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 outline-none focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2]"
-                          >
-                            <option value="">-- Seleccionar refacción del inventario --</option>
-                            {productos.map((p) => {
-                              const pId = p.idproductos ?? p.idProductos;
-                              const pPrice = Number(p.precio_unitario ?? p.precio_venta ?? 0);
-                              return (
-                                <option key={pId} value={pId}>
-                                  {p.nombre} (${pPrice.toLocaleString()} MXN)
-                                </option>
-                              );
-                            })}
-                          </select>
+                          <div className="relative flex-1">
+                            <div className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white focus-within:ring-2 focus-within:ring-[#1D64F2]/20 focus-within:border-[#1D64F2]">
+                              <svg
+                                className="w-3.5 h-3.5 text-slate-400 shrink-0"
+                                fill="none"
+                                viewBox="0 0 24 24"
+                                stroke="currentColor"
+                                strokeWidth={2}
+                              >
+                                <path
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z"
+                                />
+                              </svg>
+                              <input
+                                type="text"
+                                value={assocProdSearch}
+                                onFocus={() => setShowAssocDropdown(true)}
+                                onBlur={() => setTimeout(() => setShowAssocDropdown(false), 180)}
+                                onChange={(e) => {
+                                  setAssocProdSearch(e.target.value);
+                                  setAssocProdId('');
+                                  setShowAssocDropdown(true);
+                                }}
+                                placeholder="Buscar pieza por nombre, SKU o marca..."
+                                className="w-full text-xs text-slate-700 placeholder-slate-400 outline-none bg-transparent"
+                              />
+                              {assocProdSearch && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAssocProdSearch('');
+                                    setAssocProdId('');
+                                  }}
+                                  className="text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
+                                >
+                                  ✕
+                                </button>
+                              )}
+                            </div>
+
+                            {showAssocDropdown && (
+                              <div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-56 overflow-y-auto z-30 divide-y divide-slate-100">
+                                {assocProdMatches.length === 0 ? (
+                                  <div className="px-3.5 py-3 text-xs text-slate-400 text-center">
+                                    No se encontraron piezas con &quot;{assocProdSearch}&quot;
+                                  </div>
+                                ) : (
+                                  assocProdMatches.map((p) => {
+                                    const pId = p.idproductos ?? p.idProductos;
+                                    const pPrice = Number(p.precio_venta || p.precio_unitario || 0);
+                                    return (
+                                      <button
+                                        key={pId}
+                                        type="button"
+                                        onMouseDown={(e) => e.preventDefault()}
+                                        onClick={() => {
+                                          setAssocProdId(String(pId));
+                                          setAssocProdSearch(
+                                            `${p.nombre} ($${pPrice.toLocaleString()} MXN)`
+                                          );
+                                          setShowAssocDropdown(false);
+                                        }}
+                                        className="w-full text-left px-3.5 py-2.5 hover:bg-[#F0F5FF] transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                                      >
+                                        <div className="min-w-0">
+                                          <div className="text-xs font-semibold text-[#101C3D] truncate">
+                                            {p.nombre}
+                                          </div>
+                                          <div className="text-[10px] text-slate-400 truncate">
+                                            {p.sku ? `SKU: ${p.sku}` : 'Sin SKU'}
+                                            {p.marca ? ` · ${p.marca}` : ''}
+                                            {p.categoria ? ` · ${p.categoria}` : ''}
+                                          </div>
+                                        </div>
+                                        <span className="text-xs font-bold text-[#1D64F2] shrink-0">
+                                          ${pPrice.toLocaleString()}
+                                        </span>
+                                      </button>
+                                    );
+                                  })
+                                )}
+                              </div>
+                            )}
+                          </div>
                           <input
                             type="number"
                             min="1"
@@ -1225,22 +1337,55 @@ export default function AdminServicios() {
                   )}
 
                   <div className="flex flex-col sm:flex-row gap-2">
-                    <select
-                      value={refaccionSeleccionada}
-                      onChange={(e) => setRefaccionSeleccionada(e.target.value)}
-                      className="flex-1 px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white outline-none"
-                    >
-                      <option value="">-- Seleccionar refacción --</option>
-                      {productos.map((p) => {
-                        const pId = p.idproductos || p.idProductos;
-                        const pPrice = Number(p.precio_unitario ?? p.precio_venta ?? 0);
-                        return (
-                          <option key={pId} value={pId}>
-                            {p.nombre} (${pPrice.toLocaleString()})
-                          </option>
-                        );
-                      })}
-                    </select>
+                    <div className="relative flex-1">
+                      <input
+                        type="text"
+                        value={modalProdSearch}
+                        onFocus={() => setShowModalProdDropdown(true)}
+                        onBlur={() => setTimeout(() => setShowModalProdDropdown(false), 180)}
+                        onChange={(e) => {
+                          setModalProdSearch(e.target.value);
+                          setRefaccionSeleccionada('');
+                          setShowModalProdDropdown(true);
+                        }}
+                        placeholder="Buscar pieza por nombre, SKU o marca..."
+                        className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white outline-none focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2]"
+                      />
+                      {showModalProdDropdown && (
+                        <div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-30 divide-y divide-slate-100">
+                          {modalProdMatches.length === 0 ? (
+                            <div className="px-3 py-2.5 text-xs text-slate-400 text-center">
+                              Sin resultados
+                            </div>
+                          ) : (
+                            modalProdMatches.map((p) => {
+                              const pId = p.idproductos || p.idProductos;
+                              const pPrice = Number(p.precio_venta || p.precio_unitario || 0);
+                              return (
+                                <button
+                                  key={pId}
+                                  type="button"
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => {
+                                    setRefaccionSeleccionada(String(pId));
+                                    setModalProdSearch(`${p.nombre} ($${pPrice.toLocaleString()})`);
+                                    setShowModalProdDropdown(false);
+                                  }}
+                                  className="w-full text-left px-3 py-2 hover:bg-[#F0F5FF] flex items-center justify-between gap-2 text-xs cursor-pointer"
+                                >
+                                  <span className="truncate font-medium text-[#101C3D]">
+                                    {p.nombre}
+                                  </span>
+                                  <span className="font-bold text-[#1D64F2] shrink-0">
+                                    ${pPrice.toLocaleString()}
+                                  </span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </div>
                     <input
                       type="number"
                       min="1"
@@ -1251,7 +1396,8 @@ export default function AdminServicios() {
                     <button
                       type="button"
                       onClick={agregarRefaccion}
-                      className="px-4 py-2 bg-[#101C3D] text-white rounded-xl hover:bg-slate-800 text-xs font-semibold cursor-pointer"
+                      disabled={!refaccionSeleccionada}
+                      className="px-4 py-2 bg-[#101C3D] text-white rounded-xl hover:bg-slate-800 disabled:opacity-40 text-xs font-semibold cursor-pointer"
                     >
                       Añadir
                     </button>

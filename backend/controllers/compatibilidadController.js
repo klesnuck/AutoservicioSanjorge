@@ -25,9 +25,9 @@ const getProductosCompatibles = async (req, res) => {
           p.nombre,
           p.sku,
           pc.cantidad,
-          COALESCE(pc.precio_especial, p.precio_unitario) AS precio_unitario,
+          COALESCE(pc.precio_especial, NULLIF(p.precio_venta, 0), p.precio_unitario, 0) AS precio_unitario,
           pc.precio_especial,
-          p.precio_unitario AS precio_base,
+          COALESCE(NULLIF(p.precio_venta, 0), p.precio_unitario, 0) AS precio_base,
           p.stock_actual,
           pc.idMarcas,
           pc.idModelos
@@ -47,9 +47,9 @@ const getProductosCompatibles = async (req, res) => {
           p.nombre,
           p.sku,
           pc.cantidad,
-          COALESCE(pc.precio_especial, p.precio_unitario) AS precio_unitario,
+          COALESCE(pc.precio_especial, NULLIF(p.precio_venta, 0), p.precio_unitario, 0) AS precio_unitario,
           pc.precio_especial,
-          p.precio_unitario AS precio_base,
+          COALESCE(NULLIF(p.precio_venta, 0), p.precio_unitario, 0) AS precio_base,
           p.stock_actual,
           pc.idMarcas,
           pc.idModelos
