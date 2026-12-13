@@ -68,6 +68,17 @@ export const updateServicio = (id, data) => request(`/api/servicios/${id}`, {
 export const deleteServicio = (id) => request(`/api/servicios/${id}`, {
   method: 'DELETE',
 });
+export const addServicioVehiculo = (servicioId, data) => request(`/api/servicios/${servicioId}/vehiculos`, {
+  method: 'POST',
+  body: JSON.stringify(data),
+});
+export const updateServicioVehiculo = (servicioId, assocId, data) => request(`/api/servicios/${servicioId}/vehiculos/${assocId}`, {
+  method: 'PUT',
+  body: JSON.stringify(data),
+});
+export const deleteServicioVehiculo = (servicioId, assocId) => request(`/api/servicios/${servicioId}/vehiculos/${assocId}`, {
+  method: 'DELETE',
+});
 
 // ─── Vehículos (gestión) ──────────────────────────────────────────────────────
 export const fetchVehiculos = () => request('/api/vehiculos');

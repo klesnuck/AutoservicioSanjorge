@@ -67,7 +67,7 @@ router.post('/register', async (req, res) => {
       return res.status(500).json({ error: 'No se encontró el rol Cliente' });
     }
 
-    const { rows: existing } = await pool.query('SELECT idUsuarios FROM Usuarios WHERE email = $1', [email.trim()]);
+    const { rows: existing } = await pool.query('SELECT idUsuarios FROM Usuarios WHERE LOWER(email) = LOWER($1)', [email.trim()]);
     if (existing.length) {
       return res.status(400).json({ error: 'El correo ya está registrado' });
     }

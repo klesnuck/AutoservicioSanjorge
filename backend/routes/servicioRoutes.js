@@ -15,12 +15,24 @@
  */
 
 const express = require('express');
-const { getServicios, createServicio, updateServicio, deleteServicio } = require('../controllers/servicioController');
+const {
+  getServicios,
+  createServicio,
+  updateServicio,
+  deleteServicio,
+  saveServicioVehiculo,
+  updateServicioVehiculo,
+  deleteServicioVehiculo,
+} = require('../controllers/servicioController');
 const router = express.Router();
 
 router.get('/', getServicios);
 router.post('/', createServicio);
 router.put('/:id', updateServicio);
 router.delete('/:id', deleteServicio);
+
+router.post('/:id/vehiculos', saveServicioVehiculo);
+router.put('/:id/vehiculos/:vehiculoAssocId', updateServicioVehiculo);
+router.delete('/:id/vehiculos/:vehiculoAssocId', deleteServicioVehiculo);
 
 module.exports = router;

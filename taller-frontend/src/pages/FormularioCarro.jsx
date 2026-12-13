@@ -120,14 +120,38 @@ function FormularioCarro() {
     }
   }, [currentUser]);
 
+  // Busca la configuración más específica de vehículo (marca, modelo, año y motor) para un servicio
+  const findVehiculoConfig = (s) => {
+    if (!s || !Array.isArray(s.vehiculos) || s.vehiculos.length === 0 || !form.idmodelo) return null;
+    const candidatos = s.vehiculos.filter((v) => {
+      if (String(v.idModelos) !== String(form.idmodelo)) return false;
+      if (form.idmarca && String(v.idMarcas) !== String(form.idmarca)) return false;
+      if (v.idAnio && form.idanio && String(v.idAnio) !== String(form.idanio)) return false;
+      if (v.idMotores && form.idmotor && String(v.idMotores) !== String(form.idmotor)) return false;
+      return true;
+    });
+    if (candidatos.length === 0) return null;
+    candidatos.sort((a, b) => {
+      const scoreA = (a.idAnio && form.idanio ? 2 : 0) + (a.idMotores && form.idmotor ? 2 : 0) + (a.idAnio ? 0 : -0.1) + (a.idMotores ? 0 : -0.1);
+      const scoreB = (b.idAnio && form.idanio ? 2 : 0) + (b.idMotores && form.idmotor ? 2 : 0) + (b.idAnio ? 0 : -0.1) + (b.idMotores ? 0 : -0.1);
+      return scoreB - scoreA;
+    });
+    return candidatos[0];
+  };
+
   // Suma el costo de los servicios seleccionados usando los datos reales del backend
-  // y ajustando precios según la compatibilidad del modelo seleccionado.
+  // (mano de obra base + refacciones específicas del vehículo seleccionado).
   const getTotalEstimado = () => {
     return form.servicios.reduce((total, nombreServicio) => {
       const s = serviciosDisponibles.find(sv => sv.nombre === nombreServicio);
       if (!s) return total;
 
       const costoManoObra = Number(s.manoObra || s.mano_obra || s.manoobra || 0);
+      const vehConfig = findVehiculoConfig(s);
+      if (vehConfig) {
+        return total + costoManoObra + Number(vehConfig.subtotalRefacciones || 0);
+      }
+
       let costoPartes = 0;
 
       if (s.refacciones && s.refacciones.length > 0) {
@@ -166,6 +190,15 @@ function FormularioCarro() {
       const s = serviciosDisponibles.find(sv => sv.nombre === nombreServicio);
       if (s) {
         manoObra += Number(s.manoObra || s.mano_obra || s.manoobra || 0);
+
+        const vehConfig = findVehiculoConfig(s);
+        if (vehConfig) {
+          if (Array.isArray(vehConfig.refacciones) && vehConfig.refacciones.length > 0) {
+            tieneRefacciones = true;
+          }
+          partes += Number(vehConfig.subtotalRefacciones || 0);
+          return;
+        }
 
         let costoPartesServicio = 0;
         if (s.refacciones && s.refacciones.length > 0) {

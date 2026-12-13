@@ -5,47 +5,44 @@ import {
   createServicio,
   updateServicio,
   deleteServicio,
+  addServicioVehiculo,
+  updateServicioVehiculo,
+  deleteServicioVehiculo,
   fetchProductos,
   fetchMarcas,
   fetchModelosByMarca,
   fetchAnios,
+  fetchMotores,
   fetchCompatibilidadProducto,
   addCompatibilidad,
   deleteCompatibilidad,
 } from '../utils/api';
-
-const STORAGE_KEY = 'sanjorge_servicio_precios_v1';
-
-const loadStoredPrices = () => {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-};
 
 export default function AdminServicios() {
   const [servicios, setServicios] = useState([]);
   const [productos, setProductos] = useState([]);
   const [marcas, setMarcas] = useState([]);
   const [anios, setAnios] = useState([]);
+  const [motores, setMotores] = useState([]);
   const [vehiculosCatalogo, setVehiculosCatalogo] = useState([]);
 
   const [loading, setLoading] = useState(true);
+  const [savingAssoc, setSavingAssoc] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [busqueda, setBusqueda] = useState('');
 
   const [selectedServiceId, setSelectedServiceId] = useState(null);
 
-  // Precios por vehículo (persistidos por servicio)
-  const [preciosPorServicio, setPreciosPorServicio] = useState(() => loadStoredPrices());
+  // Formulario de asociación Vehículo (Marca/Modelo + Año + Motor) + Refacciones
   const [assocForm, setAssocForm] = useState({
     vehiculoKey: '',
-    anio: '',
-    precio: '',
+    idAnio: '',
+    idMotores: '',
   });
+  const [assocRefacciones, setAssocRefacciones] = useState([]);
+  const [assocProdId, setAssocProdId] = useState('');
+  const [assocProdCant, setAssocProdCant] = useState(1);
   const [editingAssocId, setEditingAssocId] = useState(null);
 
   // Modal de Crear / Editar Servicio
@@ -89,15 +86,17 @@ export default function AdminServicios() {
 
   const cargarCatalogos = async () => {
     try {
-      const [prods, marcs, anis] = await Promise.all([
+      const [prods, marcs, anis, mots] = await Promise.all([
         fetchProductos().catch(() => []),
         fetchMarcas().catch(() => []),
         fetchAnios().catch(() => []),
+        fetchMotores().catch(() => []),
       ]);
       setProductos(Array.isArray(prods) ? prods : []);
       const marcasArr = Array.isArray(marcs) ? marcs : [];
       setMarcas(marcasArr);
       setAnios(Array.isArray(anis) ? anis : []);
+      setMotores(Array.isArray(mots) ? mots : []);
 
       // Cargar combinaciones Marca + Modelo para el selector único "Marca y modelo"
       const combos = [];
@@ -108,12 +107,12 @@ export default function AdminServicios() {
           try {
             const mods = await fetchModelosByMarca(mId);
             (Array.isArray(mods) ? mods : []).forEach((mod) => {
-              const modId = mod.idmodelo ?? mod.idModelos ?? mod.id;
+              const modId = mod.idmodelo ?? mod.idModelos ?? mod.idmodelos ?? mod.id;
               combos.push({
                 key: `${mId}-${modId}`,
                 label: `${m.nombre} ${mod.nombre}`.trim(),
-                idMarcas: mId,
-                idModelos: modId,
+                idMarcas: Number(mId),
+                idModelos: Number(modId),
               });
             });
           } catch {
@@ -151,96 +150,139 @@ export default function AdminServicios() {
     );
   }, [serviciosFiltrados, selectedServiceId]);
 
-  const activeServiceId = activeService ? String(activeService.id ?? activeService.idServicios) : null;
+  const activeServiceId = activeService ? activeService.id ?? activeService.idServicios : null;
+  const manoObraBase = Number(activeService?.manoobra ?? activeService?.manoObra ?? 0);
   const asociacionesActuales = useMemo(() => {
-    if (!activeServiceId) return [];
-    return preciosPorServicio[activeServiceId] || [];
-  }, [preciosPorServicio, activeServiceId]);
+    return Array.isArray(activeService?.vehiculos) ? activeService.vehiculos : [];
+  }, [activeService]);
 
-  const aniosOpciones = useMemo(() => {
-    if (anios.length > 0) {
-      return anios
-        .map((a) => String(a.anio ?? a['año'] ?? a.nombre ?? ''))
-        .filter(Boolean)
-        .sort((a, b) => Number(b) - Number(a));
-    }
-    const list = [];
-    for (let y = 2026; y >= 2000; y -= 1) list.push(String(y));
-    return list;
-  }, [anios]);
+  const subtotalAssocRefacciones = useMemo(
+    () =>
+      assocRefacciones.reduce(
+        (acc, r) => acc + Number(r.precio_unitario || 0) * Number(r.cantidad || 1),
+        0
+      ),
+    [assocRefacciones]
+  );
 
-  // Asociar o actualizar precio de vehículo en el servicio seleccionado
-  const handleAsociarVehiculo = (e) => {
+  const precioCalculadoAssoc = manoObraBase + subtotalAssocRefacciones;
+
+  const resetAssocForm = () => {
+    setAssocForm({ vehiculoKey: '', idAnio: '', idMotores: '' });
+    setAssocRefacciones([]);
+    setAssocProdId('');
+    setAssocProdCant(1);
+    setEditingAssocId(null);
+  };
+
+  // Añadir refacción al vehículo que se está asociando
+  const handleAddAssocRefaccion = () => {
+    if (!assocProdId || assocProdCant < 1) return;
+    const prod = productos.find(
+      (p) => String(p.idproductos ?? p.idProductos) === String(assocProdId)
+    );
+    if (!prod) return;
+    const prodId = Number(prod.idproductos ?? prod.idProductos);
+    const precioUnit = Number(prod.precio_unitario ?? prod.precio_venta ?? 0);
+
+    setAssocRefacciones((prev) => {
+      const exists = prev.find((r) => Number(r.id) === prodId);
+      if (exists) {
+        return prev.map((r) =>
+          Number(r.id) === prodId
+            ? { ...r, cantidad: Number(r.cantidad) + Number(assocProdCant) }
+            : r
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: prodId,
+          nombre: prod.nombre,
+          precio_unitario: precioUnit,
+          cantidad: Number(assocProdCant),
+        },
+      ];
+    });
+    setAssocProdId('');
+    setAssocProdCant(1);
+  };
+
+  const handleRemoveAssocRefaccion = (id) => {
+    setAssocRefacciones((prev) => prev.filter((r) => Number(r.id) !== Number(id)));
+  };
+
+  // Guardar asociación Vehículo + Refacciones en Supabase
+  const handleAsociarVehiculo = async (e) => {
     e.preventDefault();
     if (!activeServiceId) return;
-    if (!assocForm.vehiculoKey || !assocForm.anio || !assocForm.precio) {
-      setError('Selecciona vehículo, año y precio para asociar.');
+    if (!assocForm.vehiculoKey) {
+      setError('Selecciona una marca y modelo para asociar.');
       return;
     }
-    const precioNum = Number(assocForm.precio);
-    if (Number.isNaN(precioNum) || precioNum < 0) {
-      setError('Ingresa un precio válido.');
-      return;
-    }
+
     const vehObj = vehiculosCatalogo.find((v) => v.key === assocForm.vehiculoKey);
-    const label = vehObj ? vehObj.label : assocForm.vehiculoKey;
+    if (!vehObj) {
+      setError('Vehículo seleccionado no válido.');
+      return;
+    }
 
-    setPreciosPorServicio((prev) => {
-      const current = prev[activeServiceId] || [];
-      let updated;
+    try {
+      setSavingAssoc(true);
+      setError('');
+      const payload = {
+        idMarcas: vehObj.idMarcas,
+        idModelos: vehObj.idModelos,
+        idAnio: assocForm.idAnio ? Number(assocForm.idAnio) : null,
+        idMotores: assocForm.idMotores ? Number(assocForm.idMotores) : null,
+        refacciones: assocRefacciones.map((r) => ({ id: r.id, cantidad: r.cantidad })),
+      };
+
       if (editingAssocId) {
-        updated = current.map((item) =>
-          item.id === editingAssocId
-            ? { ...item, vehiculoKey: assocForm.vehiculoKey, vehiculo: label, anio: assocForm.anio, precio: precioNum }
-            : item
-        );
+        await updateServicioVehiculo(activeServiceId, editingAssocId, payload);
+        mostrarToast('Vehículo y refacciones actualizados correctamente');
       } else {
-        updated = [
-          ...current,
-          {
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            vehiculoKey: assocForm.vehiculoKey,
-            vehiculo: label,
-            anio: assocForm.anio,
-            precio: precioNum,
-          },
-        ];
+        await addServicioVehiculo(activeServiceId, payload);
+        mostrarToast('Vehículo asociado con precio calculado automáticamente');
       }
-      return { ...prev, [activeServiceId]: updated };
-    });
 
-    setAssocForm({ vehiculoKey: '', anio: '', precio: '' });
-    setEditingAssocId(null);
-    setError('');
+      resetAssocForm();
+      await cargarServicios();
+    } catch (err) {
+      setError(err.message || 'No se pudo guardar la asociación del vehículo');
+    } finally {
+      setSavingAssoc(false);
+    }
   };
 
   const handleEditarAsociacion = (item) => {
     setEditingAssocId(item.id);
     setAssocForm({
-      vehiculoKey: item.vehiculoKey || '',
-      anio: String(item.anio || ''),
-      precio: String(item.precio ?? ''),
+      vehiculoKey: `${item.idMarcas}-${item.idModelos}`,
+      idAnio: item.idAnio ? String(item.idAnio) : '',
+      idMotores: item.idMotores ? String(item.idMotores) : '',
     });
+    setAssocRefacciones(
+      Array.isArray(item.refacciones)
+        ? item.refacciones.map((r) => ({
+            id: Number(r.id),
+            nombre: r.nombre,
+            precio_unitario: Number(r.precio_unitario || 0),
+            cantidad: Number(r.cantidad || 1),
+          }))
+        : []
+    );
   };
 
-  const handleQuitarAsociacion = (id) => {
+  const handleQuitarAsociacion = async (assocId) => {
     if (!activeServiceId) return;
-    setPreciosPorServicio((prev) => ({
-      ...prev,
-      [activeServiceId]: (prev[activeServiceId] || []).filter((item) => item.id !== id),
-    }));
-    if (editingAssocId === id) {
-      setEditingAssocId(null);
-      setAssocForm({ vehiculoKey: '', anio: '', precio: '' });
-    }
-  };
-
-  const handleGuardarPrecios = () => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(preciosPorServicio));
-      mostrarToast('Precios por vehículo guardados correctamente');
-    } catch {
-      setError('No se pudieron guardar los cambios localmente.');
+      await deleteServicioVehiculo(activeServiceId, assocId);
+      if (editingAssocId === assocId) resetAssocForm();
+      mostrarToast('Vehículo desasociado del servicio');
+      await cargarServicios();
+    } catch (err) {
+      setError(err.message || 'Error al quitar el vehículo asociado');
     }
   };
 
@@ -305,7 +347,7 @@ export default function AdminServicios() {
           {
             id: prodId,
             nombre: prod.nombre,
-            precio_unitario: Number(prod.precio_unitario || 0),
+            precio_unitario: Number(prod.precio_unitario ?? prod.precio_venta ?? 0),
             cantidad: Number(cantidadRefaccion),
           },
         ],
@@ -442,7 +484,7 @@ export default function AdminServicios() {
               Gestión de servicios
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
-              Administra los servicios y define un precio para cada vehículo compatible.
+              Administra los servicios, sus refacciones por vehículo y el cálculo automático con mano de obra.
             </p>
           </div>
           <button
@@ -486,7 +528,7 @@ export default function AdminServicios() {
               <div className="mb-3.5">
                 <h2 className="text-sm font-bold text-[#101C3D]">Servicios</h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Selecciona un servicio para editar sus precios.
+                  Selecciona un servicio para editar sus precios por vehículo.
                 </p>
               </div>
 
@@ -523,15 +565,14 @@ export default function AdminServicios() {
                   {serviciosFiltrados.map((serv) => {
                     const sId = serv.id ?? serv.idServicios;
                     const isSelected = (activeService?.id ?? activeService?.idServicios) === sId;
-                    const assocCount = (preciosPorServicio[String(sId)] || []).length;
+                    const assocCount = Array.isArray(serv.vehiculos) ? serv.vehiculos.length : 0;
                     return (
                       <button
                         key={sId}
                         type="button"
                         onClick={() => {
                           setSelectedServiceId(sId);
-                          setEditingAssocId(null);
-                          setAssocForm({ vehiculoKey: '', anio: '', precio: '' });
+                          resetAssocForm();
                         }}
                         className={`w-full text-left p-4 rounded-xl border transition-all cursor-pointer ${
                           isSelected
@@ -563,12 +604,12 @@ export default function AdminServicios() {
             </div>
 
             {/* Columna derecha: Detalle y precios por vehículo */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs min-h-[500px] flex flex-col justify-between">
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs min-h-[500px]">
               {!activeService ? (
                 <div className="py-20 text-center">
                   <p className="text-sm font-semibold text-slate-600">Selecciona un servicio</p>
                   <p className="text-xs text-slate-400 mt-1">
-                    Aquí podrás configurar sus datos y precios por vehículo compatible.
+                    Aquí podrás configurar sus refacciones y precios por vehículo compatible.
                   </p>
                 </div>
               ) : (
@@ -578,7 +619,7 @@ export default function AdminServicios() {
                     <div>
                       <h2 className="text-xl font-bold text-[#101C3D]">{activeService.nombre}</h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Configura el servicio y sus precios por vehículo.
+                        Configura las refacciones por vehículo; el precio total suma automáticamente la mano de obra base.
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -599,8 +640,8 @@ export default function AdminServicios() {
                     </div>
                   </div>
 
-                  {/* Metadata de 3 columnas */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 py-5 border-b border-slate-100">
+                  {/* Metadata de 4 columnas */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-5 border-b border-slate-100">
                     <div>
                       <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                         CATEGORÍA
@@ -619,24 +660,32 @@ export default function AdminServicios() {
                     </div>
                     <div>
                       <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        MANO DE OBRA BASE
+                      </div>
+                      <div className="text-sm font-bold text-[#101C3D] mt-1">
+                        ${manoObraBase.toLocaleString()} MXN
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                         PRECIO
                       </div>
                       <div className="text-sm font-semibold text-[#1D64F2] mt-1">
                         {asociacionesActuales.length > 0
                           ? 'Según vehículo asociado'
                           : `$${Number(
-                              activeService.costo ?? activeService.manoobra ?? 0
+                              activeService.costo ?? manoObraBase
                             ).toLocaleString()} MXN`}
                       </div>
                     </div>
                   </div>
 
-                  {/* Refacciones asociadas (si existen) */}
+                  {/* Refacciones base (si existen) */}
                   {Array.isArray(activeService.refacciones) &&
                     activeService.refacciones.length > 0 && (
                       <div className="py-4 border-b border-slate-100">
                         <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-                          REFACCIONES BASE INCLUIDAS
+                          REFACCIONES GENERALES DEL SERVICIO
                         </div>
                         <div className="flex flex-wrap gap-2">
                           {activeService.refacciones.map((ref) => (
@@ -657,26 +706,26 @@ export default function AdminServicios() {
 
                   {/* Sección: Vehículos y precios */}
                   <div className="pt-5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-bold text-[#101C3D]">Vehículos y precios</h3>
-                        <p className="text-xs text-slate-400 mt-0.5">
-                          Asocia un modelo y establece el precio específico para este servicio.
-                        </p>
-                      </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-[#101C3D]">Vehículos y precios</h3>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Selecciona marca, modelo, año y motor, agrega sus refacciones y el precio se calculará sumando la mano de obra base.
+                      </p>
                     </div>
 
                     {/* Formulario inline de asociación */}
                     <form
                       onSubmit={handleAsociarVehiculo}
-                      className="mt-4 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-4"
+                      className="mt-4 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-4 space-y-4"
                     >
-                      <div className="grid grid-cols-1 md:grid-cols-[1fr_110px_170px_auto] gap-3 items-end">
+                      {/* Fila 1: Marca/Modelo, Año y Motor */}
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                         <div>
                           <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                            MARCA Y MODELO
+                            MARCA Y MODELO *
                           </label>
                           <select
+                            required
                             value={assocForm.vehiculoKey}
                             onChange={(e) =>
                               setAssocForm((prev) => ({ ...prev, vehiculoKey: e.target.value }))
@@ -697,51 +746,165 @@ export default function AdminServicios() {
                             AÑO
                           </label>
                           <select
-                            value={assocForm.anio}
+                            value={assocForm.idAnio}
                             onChange={(e) =>
-                              setAssocForm((prev) => ({ ...prev, anio: e.target.value }))
+                              setAssocForm((prev) => ({ ...prev, idAnio: e.target.value }))
                             }
                             className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
                           >
-                            <option value="">Año</option>
-                            {aniosOpciones.map((a) => (
-                              <option key={a} value={a}>
-                                {a}
-                              </option>
-                            ))}
+                            <option value="">Todos los años</option>
+                            {anios.map((a) => {
+                              const id = a.idanio ?? a.idAnio ?? a.id;
+                              return (
+                                <option key={id} value={id}>
+                                  {a.anio ?? a['año'] ?? a.nombre}
+                                </option>
+                              );
+                            })}
                           </select>
                         </div>
 
                         <div>
                           <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                            PRECIO DEL SERVICIO (MXN)
+                            MOTOR
                           </label>
-                          <div className="flex items-center rounded-xl border border-slate-200 bg-white px-3 py-2.5 focus-within:ring-2 focus-within:ring-[#1D64F2]/20 focus-within:border-[#1D64F2]">
-                            <span className="text-xs text-slate-400 mr-1.5">$</span>
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.01"
-                              value={assocForm.precio}
-                              onChange={(e) =>
-                                setAssocForm((prev) => ({ ...prev, precio: e.target.value }))
-                              }
-                              placeholder="0.00"
-                              className="w-full text-xs text-slate-700 outline-none bg-transparent"
-                            />
-                          </div>
+                          <select
+                            value={assocForm.idMotores}
+                            onChange={(e) =>
+                              setAssocForm((prev) => ({ ...prev, idMotores: e.target.value }))
+                            }
+                            className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                          >
+                            <option value="">Todos los motores</option>
+                            {motores.map((m) => {
+                              const id = m.idmotores ?? m.idMotores ?? m.id;
+                              return (
+                                <option key={id} value={id}>
+                                  {m.tipo_motor ?? m.nombre}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+                      </div>
+
+                      {/* Fila 2: Refacciones específicas para este vehículo */}
+                      <div className="pt-3 border-t border-slate-200/70">
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                          REFACCIONES PARA ESTE VEHÍCULO
+                        </label>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <select
+                            value={assocProdId}
+                            onChange={(e) => setAssocProdId(e.target.value)}
+                            className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 outline-none focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2]"
+                          >
+                            <option value="">-- Seleccionar refacción del inventario --</option>
+                            {productos.map((p) => {
+                              const pId = p.idproductos ?? p.idProductos;
+                              const pPrice = Number(p.precio_unitario ?? p.precio_venta ?? 0);
+                              return (
+                                <option key={pId} value={pId}>
+                                  {p.nombre} (${pPrice.toLocaleString()} MXN)
+                                </option>
+                              );
+                            })}
+                          </select>
+                          <input
+                            type="number"
+                            min="1"
+                            value={assocProdCant}
+                            onChange={(e) => setAssocProdCant(Math.max(1, Number(e.target.value)))}
+                            className="w-full sm:w-20 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 outline-none text-center"
+                            title="Cantidad"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddAssocRefaccion}
+                            disabled={!assocProdId}
+                            className="px-4 py-2 rounded-xl bg-[#101C3D] hover:bg-slate-800 text-white text-xs font-semibold disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            + Añadir refacción
+                          </button>
                         </div>
 
-                        <button
-                          type="submit"
-                          className="inline-flex items-center justify-center gap-1.5 bg-[#1D64F2] hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-                        >
-                          <span>{editingAssocId ? 'Actualizar' : '+ Asociar'}</span>
-                        </button>
+                        {/* Lista de refacciones agregadas al vehículo */}
+                        {assocRefacciones.length > 0 && (
+                          <div className="mt-3 space-y-1.5">
+                            {assocRefacciones.map((r) => (
+                              <div
+                                key={r.id}
+                                className="flex items-center justify-between bg-white px-3 py-2 rounded-lg border border-slate-200/80 text-xs"
+                              >
+                                <span className="font-medium text-[#101C3D] truncate flex-1">
+                                  {r.nombre}
+                                </span>
+                                <span className="text-slate-500 px-2">
+                                  x{r.cantidad} (${Number(r.precio_unitario).toLocaleString()} c/u)
+                                </span>
+                                <span className="font-semibold text-[#101C3D] w-20 text-right">
+                                  ${(Number(r.precio_unitario) * Number(r.cantidad)).toLocaleString()}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveAssocRefaccion(r.id)}
+                                  className="ml-2 text-red-500 hover:bg-red-50 px-1.5 py-0.5 rounded cursor-pointer"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-2.5">
-                        El precio se aplicará al vehículo y servicio seleccionados.
-                      </p>
+
+                      {/* Fila 3: Desglose automático + Botón Asociar */}
+                      <div className="pt-3 border-t border-slate-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                          <span className="text-slate-500">
+                            Mano de obra:{' '}
+                            <strong className="text-[#101C3D]">
+                              ${manoObraBase.toLocaleString()}
+                            </strong>
+                          </span>
+                          <span className="text-slate-300">+</span>
+                          <span className="text-slate-500">
+                            Refacciones:{' '}
+                            <strong className="text-[#101C3D]">
+                              ${subtotalAssocRefacciones.toLocaleString()}
+                            </strong>
+                          </span>
+                          <span className="text-slate-300">=</span>
+                          <span className="px-2.5 py-1 rounded-lg bg-[#F0F5FF] border border-[#BFDBFE] font-bold text-[#1D64F2]">
+                            Total: ${precioCalculadoAssoc.toLocaleString()} MXN
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {editingAssocId && (
+                            <button
+                              type="button"
+                              onClick={resetAssocForm}
+                              className="px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                          )}
+                          <button
+                            type="submit"
+                            disabled={savingAssoc || !assocForm.vehiculoKey}
+                            className="inline-flex items-center justify-center gap-1.5 bg-[#1D64F2] hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                          >
+                            <span>
+                              {savingAssoc
+                                ? 'Guardando...'
+                                : editingAssocId
+                                ? 'Guardar cambios'
+                                : '+ Asociar vehículo'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
                     </form>
 
                     {/* Tabla de vehículos asociados */}
@@ -750,7 +913,7 @@ export default function AdminServicios() {
                         <thead>
                           <tr className="border-b border-slate-100 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                             <th className="pb-2.5 pr-4">VEHÍCULO ASOCIADO</th>
-                            <th className="pb-2.5 px-4">AÑO</th>
+                            <th className="pb-2.5 px-4">AÑO / MOTOR</th>
                             <th className="pb-2.5 px-4">PRECIO DEL SERVICIO</th>
                             <th className="pb-2.5 pl-4 text-right">ACCIÓN</th>
                           </tr>
@@ -762,21 +925,50 @@ export default function AdminServicios() {
                                 colSpan={4}
                                 className="py-8 text-center text-xs text-slate-400"
                               >
-                                No hay vehículos asociados aún. Agrega uno arriba para definir su
-                                precio específico.
+                                No hay vehículos asociados aún. Selecciona uno arriba y agrega sus refacciones para calcular su precio.
                               </td>
                             </tr>
                           ) : (
                             asociacionesActuales.map((item) => (
-                              <tr key={item.id} className="hover:bg-slate-50/50">
-                                <td className="py-3.5 pr-4 text-sm font-bold text-[#101C3D]">
-                                  {item.vehiculo}
+                              <tr key={item.id} className="hover:bg-slate-50/50 align-top">
+                                <td className="py-3.5 pr-4">
+                                  <div className="text-sm font-bold text-[#101C3D]">
+                                    {item.marca} {item.modelo}
+                                  </div>
+                                  {Array.isArray(item.refacciones) &&
+                                  item.refacciones.length > 0 ? (
+                                    <div className="flex flex-wrap gap-1 mt-1.5">
+                                      {item.refacciones.map((r) => (
+                                        <span
+                                          key={r.id}
+                                          className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-[11px] text-slate-600"
+                                        >
+                                          {r.nombre} x{r.cantidad}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <div className="text-[11px] text-slate-400 mt-0.5">
+                                      Solo mano de obra base
+                                    </div>
+                                  )}
                                 </td>
-                                <td className="py-3.5 px-4 text-xs text-slate-600">{item.anio}</td>
-                                <td className="py-3.5 px-4 text-sm font-bold text-[#1D64F2]">
-                                  ${Number(item.precio || 0).toLocaleString()} MXN
+                                <td className="py-3.5 px-4 text-xs text-slate-600 whitespace-nowrap">
+                                  <div>{item.anio || 'Todos los años'}</div>
+                                  <div className="text-[11px] text-slate-400 mt-0.5">
+                                    {item.motor || 'Cualquier motor'}
+                                  </div>
                                 </td>
-                                <td className="py-3.5 pl-4 text-right text-xs text-slate-500">
+                                <td className="py-3.5 px-4 whitespace-nowrap">
+                                  <div className="text-sm font-bold text-[#1D64F2]">
+                                    ${Number(item.precioTotal || 0).toLocaleString()} MXN
+                                  </div>
+                                  <div className="text-[11px] text-slate-400 mt-0.5">
+                                    MO ${Number(item.manoObra || 0).toLocaleString()} + Ref $
+                                    {Number(item.subtotalRefacciones || 0).toLocaleString()}
+                                  </div>
+                                </td>
+                                <td className="py-3.5 pl-4 text-right text-xs text-slate-500 whitespace-nowrap">
                                   <button
                                     type="button"
                                     onClick={() => handleEditarAsociacion(item)}
@@ -807,19 +999,6 @@ export default function AdminServicios() {
                       </div>
                     </div>
                   </div>
-                </div>
-              )}
-
-              {/* Pie con botón Guardar cambios */}
-              {activeService && (
-                <div className="mt-6 pt-4 border-t border-slate-100 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={handleGuardarPrecios}
-                    className="bg-[#1D64F2] hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer"
-                  >
-                    Guardar cambios
-                  </button>
                 </div>
               )}
             </div>
@@ -861,7 +1040,7 @@ export default function AdminServicios() {
                       className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs"
                     >
                       <span className="font-semibold text-[#101C3D]">
-                        {c.marca} {c.modelo}{' '}
+                        {c.marca_nombre || c.marca} {c.modelo_nombre || c.modelo}{' '}
                         <span className="text-slate-400 font-normal">· Cant: {c.cantidad}</span>
                       </span>
                       <button
@@ -904,7 +1083,7 @@ export default function AdminServicios() {
                   >
                     <option value="">-- Modelo --</option>
                     {modelosModal.map((m) => {
-                      const mId = m.idmodelo ?? m.idModelos ?? m.id;
+                      const mId = m.idmodelo ?? m.idModelos ?? m.idmodelos ?? m.id;
                       return (
                         <option key={mId} value={mId}>
                           {m.nombre}
@@ -1013,7 +1192,7 @@ export default function AdminServicios() {
 
                 <div className="bg-[#F8FAFC] border border-slate-200/80 rounded-xl p-4">
                   <h3 className="text-xs font-bold text-[#101C3D] mb-3">
-                    Refacciones asociadas (Opcional)
+                    Refacciones generales (Opcional)
                   </h3>
 
                   {nuevo.refacciones.length > 0 && (
@@ -1054,9 +1233,10 @@ export default function AdminServicios() {
                       <option value="">-- Seleccionar refacción --</option>
                       {productos.map((p) => {
                         const pId = p.idproductos || p.idProductos;
+                        const pPrice = Number(p.precio_unitario ?? p.precio_venta ?? 0);
                         return (
                           <option key={pId} value={pId}>
-                            {p.nombre} (${p.precio_unitario})
+                            {p.nombre} (${pPrice.toLocaleString()})
                           </option>
                         );
                       })}

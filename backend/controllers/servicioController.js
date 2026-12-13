@@ -30,16 +30,66 @@ const getServicios = async (req, res) => {
       'SELECT idServicios AS id, nombre, descripcion, tiempo_estimado AS tiempoEstimado, costo, categoria, mano_obra AS manoObra, refacciones_estimadas AS refaccionesEstimadas FROM Servicios'
     );
 
-    // Obtener refacciones para cada servicio
+    // Obtener refacciones base y vehículos configurados (con sus refacciones) para cada servicio
     const result = await Promise.all(servicios.map(async (srv) => {
       const { rows: refacciones } = await pool.query(`
-        SELECT p.idProductos as id, p.nombre, p.precio_unitario, phs.cantidad
+        SELECT p.idProductos as id, p.nombre, COALESCE(p.precio_unitario, p.precio_venta, 0) AS precio_unitario, phs.cantidad
         FROM Productos_has_Servicios phs
         JOIN Productos p ON phs.idProductos = p.idProductos
         WHERE phs.idServicios = $1
       `, [srv.id]);
 
-      return { ...srv, refacciones };
+      const { rows: vehiculosRows } = await pool.query(`
+        SELECT
+          sv.id,
+          sv.idservicios AS "idServicios",
+          sv.idmarcas AS "idMarcas",
+          ma.nombre AS marca,
+          sv.idmodelos AS "idModelos",
+          mo.nombre AS modelo,
+          sv.idanio AS "idAnio",
+          an.anio AS anio,
+          sv.idmotores AS "idMotores",
+          mt.tipo_motor AS motor
+        FROM servicio_vehiculos sv
+        JOIN marca ma ON sv.idmarcas = ma.idmarcas
+        JOIN modelos mo ON sv.idmodelos = mo.idmodelos
+        LEFT JOIN anio an ON sv.idanio = an.idanio
+        LEFT JOIN motores mt ON sv.idmotores = mt.idmotores
+        WHERE sv.idservicios = $1
+        ORDER BY ma.nombre, mo.nombre, an.anio DESC NULLS LAST
+      `, [srv.id]);
+
+      const manoObra = Number(srv.manoobra ?? srv.manoObra ?? 0);
+
+      const vehiculos = await Promise.all(vehiculosRows.map(async (v) => {
+        const { rows: vehRefs } = await pool.query(`
+          SELECT
+            p.idproductos AS id,
+            p.nombre,
+            COALESCE(p.precio_unitario, p.precio_venta, 0) AS precio_unitario,
+            svr.cantidad
+          FROM servicio_vehiculo_refacciones svr
+          JOIN productos p ON svr.idproductos = p.idproductos
+          WHERE svr.servicio_vehiculo_id = $1
+          ORDER BY p.nombre
+        `, [v.id]);
+
+        const subtotalRefacciones = vehRefs.reduce(
+          (acc, r) => acc + Number(r.precio_unitario || 0) * Number(r.cantidad || 1),
+          0
+        );
+
+        return {
+          ...v,
+          refacciones: vehRefs,
+          subtotalRefacciones,
+          manoObra,
+          precioTotal: manoObra + subtotalRefacciones,
+        };
+      }));
+
+      return { ...srv, refacciones, vehiculos };
     }));
 
     res.json(result);
@@ -183,9 +233,120 @@ const deleteServicio = async (req, res) => {
   }
 };
 
+const saveServicioVehiculo = async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const { id } = req.params;
+    const { idMarcas, idModelos, idAnio, idMotores, refacciones } = req.body;
+
+    if (!idMarcas || !idModelos) {
+      return res.status(400).json({ error: 'Marca y modelo son obligatorios' });
+    }
+
+    await client.query('BEGIN');
+
+    const { rows: inserted } = await client.query(
+      `INSERT INTO servicio_vehiculos (idservicios, idmarcas, idmodelos, idanio, idmotores)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id`,
+      [Number(id), Number(idMarcas), Number(idModelos), idAnio ? Number(idAnio) : null, idMotores ? Number(idMotores) : null]
+    );
+
+    const assocId = inserted[0].id;
+
+    if (Array.isArray(refacciones) && refacciones.length > 0) {
+      for (const ref of refacciones) {
+        await client.query(
+          `INSERT INTO servicio_vehiculo_refacciones (servicio_vehiculo_id, idproductos, cantidad)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (servicio_vehiculo_id, idproductos)
+           DO UPDATE SET cantidad = EXCLUDED.cantidad`,
+          [assocId, Number(ref.id), Math.max(1, Number(ref.cantidad || 1))]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    res.status(201).json({ id: assocId });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
+  }
+};
+
+const updateServicioVehiculo = async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const { id, vehiculoAssocId } = req.params;
+    const { idMarcas, idModelos, idAnio, idMotores, refacciones } = req.body;
+
+    if (!idMarcas || !idModelos) {
+      return res.status(400).json({ error: 'Marca y modelo son obligatorios' });
+    }
+
+    await client.query('BEGIN');
+
+    const { rows: updated } = await client.query(
+      `UPDATE servicio_vehiculos
+       SET idmarcas = $1, idmodelos = $2, idanio = $3, idmotores = $4
+       WHERE id = $5 AND idservicios = $6
+       RETURNING id`,
+      [Number(idMarcas), Number(idModelos), idAnio ? Number(idAnio) : null, idMotores ? Number(idMotores) : null, Number(vehiculoAssocId), Number(id)]
+    );
+
+    if (updated.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Asociación vehículo-servicio no encontrada' });
+    }
+
+    await client.query(
+      'DELETE FROM servicio_vehiculo_refacciones WHERE servicio_vehiculo_id = $1',
+      [Number(vehiculoAssocId)]
+    );
+
+    if (Array.isArray(refacciones) && refacciones.length > 0) {
+      for (const ref of refacciones) {
+        await client.query(
+          `INSERT INTO servicio_vehiculo_refacciones (servicio_vehiculo_id, idproductos, cantidad)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (servicio_vehiculo_id, idproductos)
+           DO UPDATE SET cantidad = EXCLUDED.cantidad`,
+          [Number(vehiculoAssocId), Number(ref.id), Math.max(1, Number(ref.cantidad || 1))]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    res.json({ id: Number(vehiculoAssocId) });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
+  }
+};
+
+const deleteServicioVehiculo = async (req, res) => {
+  try {
+    const { id, vehiculoAssocId } = req.params;
+    await pool.query(
+      'DELETE FROM servicio_vehiculos WHERE id = $1 AND idservicios = $2',
+      [Number(vehiculoAssocId), Number(id)]
+    );
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
 module.exports = {
   getServicios,
   createServicio,
   updateServicio,
-  deleteServicio
+  deleteServicio,
+  saveServicioVehiculo,
+  updateServicioVehiculo,
+  deleteServicioVehiculo,
 };
