@@ -1,56 +1,111 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useContext } from 'react';
 import AdminLayout from '../layouts/AdminLayout';
-import { useToast } from '../components/Toast';
-import { 
-  fetchVehiculos, createVehiculo, updateVehiculo, deleteVehiculo,
-  fetchMarcas, fetchModelosByMarca, fetchAnios, fetchMotores, fetchUsers
+import { AuthContext } from '../context/AuthContext';
+import {
+  fetchVehiculos,
+  createVehiculo,
+  updateVehiculo,
+  deleteVehiculo,
+  fetchMarcas,
+  fetchModelosByMarca,
+  fetchAnios,
+  fetchMotores,
+  fetchUsers,
+  fetchMantenimientos,
+  fetchCitas,
 } from '../utils/api';
 
+const formatFecha = (raw) => {
+  if (!raw) return 'Sin fecha';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return String(raw);
+  return d.toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric' });
+};
+
+const getStatusBadgeStyle = (estado) => {
+  const s = (estado || '').toLowerCase();
+  if (s.includes('complet') || s.includes('confirm')) return 'text-emerald-600';
+  if (s.includes('proceso') || s.includes('progreso')) return 'text-[#1D64F2]';
+  if (s.includes('cancel')) return 'text-red-500';
+  return 'text-amber-600';
+};
+
 export default function Vehiculos() {
+  const { saveUser } = useContext(AuthContext) || {};
+
   const [vehiculos, setVehiculos] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const toast = useToast();
-  
-  // Catálogos
+  const [usuarios, setUsuarios] = useState([]);
+  const [mantenimientos, setMantenimientos] = useState([]);
+  const [citas, setCitas] = useState([]);
   const [marcas, setMarcas] = useState([]);
   const [modelos, setModelos] = useState([]);
   const [anios, setAnios] = useState([]);
   const [motores, setMotores] = useState([]);
-  const [usuarios, setUsuarios] = useState([]);
 
-  const [nuevo, setNuevo] = useState({
-    id: null,
-    idMarcas: '',
-    idModelos: '',
-    idAnio: '',
-    idMotores: '',
-    idUsuarios: '',
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+  const [busqueda, setBusqueda] = useState('');
+
+  const [selectedClientId, setSelectedClientId] = useState(null);
+  const [selectedVehicleId, setSelectedVehicleId] = useState(null);
+
+  // Modal de Vehículo
+  const [showVehicleModal, setShowVehicleModal] = useState(false);
+  const [editVehicleId, setEditVehicleId] = useState(null);
+  const [savingVehicle, setSavingVehicle] = useState(false);
+  const [vehicleForm, setVehicleForm] = useState({
+    idusuarios: '',
+    idmarcas: '',
+    idmodelos: '',
+    idanio: '',
+    idmotores: '',
     placa: '',
     vin: '',
     color: '',
     kilometraje: '',
   });
 
-  const [editando, setEditando] = useState(false);
-  const [busqueda, setBusqueda] = useState('');
-  const [showModal, setShowModal] = useState(false);
+  // Modal de Cliente
+  const [showClientModal, setShowClientModal] = useState(false);
+  const [editClientId, setEditClientId] = useState(null);
+  const [savingClient, setSavingClient] = useState(false);
+  const [clientError, setClientError] = useState('');
+  const [clientForm, setClientForm] = useState({
+    name: '',
+    lastname: '',
+    email: '',
+    phone: '',
+    password: '',
+  });
+
+  const mostrarToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3000);
+  };
 
   const loadData = async () => {
     try {
-      const [v, m, a, mot, u] = await Promise.all([
-        fetchVehiculos(),
-        fetchMarcas(),
-        fetchAnios(),
-        fetchMotores(),
-        fetchUsers()
+      setLoading(true);
+      setError('');
+      const [vehData, usrData, marData, aniData, motData, mantData, citData] = await Promise.all([
+        fetchVehiculos().catch(() => []),
+        fetchUsers().catch(() => []),
+        fetchMarcas().catch(() => []),
+        fetchAnios().catch(() => []),
+        fetchMotores().catch(() => []),
+        fetchMantenimientos().catch(() => []),
+        fetchCitas().catch(() => []),
       ]);
-      setVehiculos(v || []);
-      setMarcas(m || []);
-      setAnios(a || []);
-      setMotores(mot || []);
-      setUsuarios(u || []);
+      setVehiculos(Array.isArray(vehData) ? vehData : []);
+      setUsuarios(Array.isArray(usrData) ? usrData : []);
+      setMarcas(Array.isArray(marData) ? marData : []);
+      setAnios(Array.isArray(aniData) ? aniData : []);
+      setMotores(Array.isArray(motData) ? motData : []);
+      setMantenimientos(Array.isArray(mantData) ? mantData : []);
+      setCitas(Array.isArray(citData) ? citData : []);
     } catch (err) {
-      console.error('Error cargando datos:', err);
+      setError(err.message || 'Error al cargar los clientes y vehículos');
     } finally {
       setLoading(false);
     }
@@ -60,344 +115,967 @@ export default function Vehiculos() {
     loadData();
   }, []);
 
-  useEffect(() => {
-    if (nuevo.idMarcas) {
-      fetchModelosByMarca(nuevo.idMarcas).then(setModelos).catch(() => setModelos([]));
+  // Construir lista de clientes con sus vehículos asociados
+  const clientes = useMemo(() => {
+    const vehiclesByUser = new Map();
+    vehiculos.forEach((v) => {
+      const uid = Number(v.idusuarios ?? v.idUsuarios);
+      if (!Number.isNaN(uid) && uid > 0) {
+        if (!vehiclesByUser.has(uid)) vehiclesByUser.set(uid, []);
+        vehiclesByUser.get(uid).push(v);
+      }
+    });
+
+    const list = usuarios
+      .filter((u) => {
+        const isCliente = (u.role || '').toLowerCase() === 'cliente';
+        const hasVehicles = vehiclesByUser.has(Number(u.id));
+        return isCliente || hasVehicles;
+      })
+      .map((u) => {
+        const uid = Number(u.id);
+        const fullName = `${u.name || ''} ${u.lastname || ''}`.trim() || u.email || 'Cliente sin nombre';
+        return {
+          ...u,
+          id: uid,
+          fullName,
+          vehiculos: vehiclesByUser.get(uid) || [],
+        };
+      });
+
+    // Ordenar: primero los que tienen vehículos, luego alfabéticamente
+    return list.sort((a, b) => {
+      if (b.vehiculos.length !== a.vehiculos.length) return b.vehiculos.length - a.vehiculos.length;
+      return a.fullName.localeCompare(b.fullName, 'es');
+    });
+  }, [usuarios, vehiculos]);
+
+  const clientesFiltrados = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    if (!q) return clientes;
+    return clientes.filter((c) => {
+      const matchClient =
+        c.fullName.toLowerCase().includes(q) ||
+        (c.email || '').toLowerCase().includes(q) ||
+        (c.phone || '').toLowerCase().includes(q);
+      const matchVehicle = c.vehiculos.some((v) =>
+        `${v.marca || ''} ${v.modelo || ''} ${v.placa || ''} ${v.vin || ''} ${v.anio || v['año'] || ''}`
+          .toLowerCase()
+          .includes(q)
+      );
+      return matchClient || matchVehicle;
+    });
+  }, [clientes, busqueda]);
+
+  // Cliente actualmente seleccionado
+  const activeClient = useMemo(() => {
+    if (clientesFiltrados.length === 0) return null;
+    return clientesFiltrados.find((c) => c.id === selectedClientId) || clientesFiltrados[0];
+  }, [clientesFiltrados, selectedClientId]);
+
+  // Vehículo actualmente seleccionado del cliente activo
+  const activeVehicle = useMemo(() => {
+    if (!activeClient || activeClient.vehiculos.length === 0) return null;
+    return (
+      activeClient.vehiculos.find((v) => (v.id ?? v.idVehiculos) === selectedVehicleId) ||
+      activeClient.vehiculos[0]
+    );
+  }, [activeClient, selectedVehicleId]);
+
+  // Historial de servicios (mantenimientos + citas) del vehículo seleccionado
+  const historialServicios = useMemo(() => {
+    if (!activeClient || !activeVehicle) return [];
+    const vId = Number(activeVehicle.id ?? activeVehicle.idVehiculos);
+    const vMarca = (activeVehicle.marca || '').toLowerCase().trim();
+    const vModelo = (activeVehicle.modelo || '').toLowerCase().trim();
+    const vLabel = `${vMarca} ${vModelo}`.trim();
+    const cEmail = (activeClient.email || '').toLowerCase().trim();
+    const cName = activeClient.fullName.toLowerCase().trim();
+
+    const items = [];
+
+    mantenimientos.forEach((m) => {
+      const mVehId = Number(m.idVehiculos ?? m.idvehiculos ?? m.vehiculo_id);
+      const mVehText = (m.vehiculo || m.vehiculo_info || '').toLowerCase();
+      const mClientEmail = (m.cliente_email || m.correo || '').toLowerCase().trim();
+      const mClientName = (m.cliente || m.cliente_nombre || '').toLowerCase().trim();
+
+      const matchesById = vId && mVehId && vId === mVehId;
+      const matchesByText =
+        vLabel &&
+        mVehText.includes(vMarca) &&
+        mVehText.includes(vModelo) &&
+        (!mClientEmail || !cEmail || mClientEmail === cEmail || (mClientName && cName.includes(mClientName)));
+
+      if (matchesById || matchesByText) {
+        items.push({
+          key: `mant-${m.id ?? m.idMantenimiento}`,
+          titulo: m.servicio || m.tipo_servicio || 'Mantenimiento general',
+          subtitulo: `Servicio realizado · ${formatFecha(m.fecha || m.created_at)}`,
+          descripcion: m.observaciones || m.notas || 'Revisión y mantenimiento general',
+          estado: m.estado || 'Completado',
+          fechaSort: new Date(m.fecha || m.created_at || 0).getTime(),
+        });
+      }
+    });
+
+    citas.forEach((c) => {
+      const cVehText = (c.vehiculo || `${c.marca || ''} ${c.modelo || ''}`).toLowerCase();
+      const citaEmail = (c.correo || c.email || c.cliente_email || '').toLowerCase().trim();
+      const citaName = (c.cliente || c.nombre || '').toLowerCase().trim();
+
+      const matchesClient =
+        (citaEmail && cEmail && citaEmail === cEmail) ||
+        (citaName && cName && (cName.includes(citaName) || citaName.includes(cName)));
+      const matchesVeh = vMarca && vModelo && cVehText.includes(vMarca) && cVehText.includes(vModelo);
+
+      if (matchesClient && matchesVeh) {
+        items.push({
+          key: `cita-${c.id ?? c.idCitas}`,
+          titulo: c.servicio || c.servicio_nombre || 'Servicio programado',
+          subtitulo: `Cita agendada · ${formatFecha(c.fecha)}`,
+          descripcion: c.observaciones || c.comentarios || 'Revisión y mantenimiento general',
+          estado: c.estado || 'Confirmada',
+          fechaSort: new Date(c.fecha || 0).getTime(),
+        });
+      }
+    });
+
+    return items.sort((a, b) => b.fechaSort - a.fechaSort);
+  }, [activeClient, activeVehicle, mantenimientos, citas]);
+
+  // Cargar modelos cuando cambia la marca en el modal de vehículo
+  const handleMarcaChange = async (idMarca) => {
+    setVehicleForm((prev) => ({ ...prev, idmarcas: idMarca, idmodelos: '' }));
+    if (idMarca) {
+      try {
+        const modData = await fetchModelosByMarca(idMarca);
+        setModelos(Array.isArray(modData) ? modData : []);
+      } catch {
+        setModelos([]);
+      }
     } else {
       setModelos([]);
     }
-  }, [nuevo.idMarcas]);
-
-  const vehiculosFiltrados = (vehiculos || []).filter(v => {
-    const terminoBusqueda = busqueda.toLowerCase();
-    return (
-      (v.marca || '').toLowerCase().includes(terminoBusqueda) ||
-      (v.modelo || '').toLowerCase().includes(terminoBusqueda) ||
-      (v.placa || '').toLowerCase().includes(terminoBusqueda) ||
-      (v.propietario_nombre || '').toLowerCase().includes(terminoBusqueda)
-    );
-  });
-
-  const manejarEnvio = async (e) => {
-    e.preventDefault();
-    try {
-      const payload = {
-        idMarcas: Number(nuevo.idMarcas),
-        idModelos: Number(nuevo.idModelos),
-        idAnio: Number(nuevo.idAnio),
-        idMotores: Number(nuevo.idMotores),
-        idUsuarios: Number(nuevo.idUsuarios),
-        placa: nuevo.placa,
-        vin: nuevo.vin,
-        color: nuevo.color,
-        km: Number(nuevo.kilometraje) || 0,
-      };
-
-      if (editando) {
-        await updateVehiculo(nuevo.id, payload);
-      } else {
-        await createVehiculo(payload);
-      }
-      await loadData();
-      cerrarModal();
-    } catch (err) {
-      toast.error(err.message, 'Error al guardar');
-    }
   };
 
-  const prepararEdicion = (v) => {
-    setNuevo({
-      id: v.id,
-      idMarcas: v.idmarcas || '',
-      idModelos: v.idmodelos || '',
-      idAnio: v.idanio || '',
-      idMotores: v.idmotores || '',
-      idUsuarios: v.idusuarios || '',
+  // Abrir modal para nuevo vehículo (preseleccionando al cliente actual)
+  const openNewVehicleModal = () => {
+    setEditVehicleId(null);
+    setModelos([]);
+    setVehicleForm({
+      idusuarios: activeClient ? String(activeClient.id) : '',
+      idmarcas: '',
+      idmodelos: '',
+      idanio: '',
+      idmotores: '',
+      placa: '',
+      vin: '',
+      color: '',
+      kilometraje: '',
+    });
+    setShowVehicleModal(true);
+  };
+
+  const openEditVehicleModal = async (v) => {
+    const idVeh = v.id ?? v.idVehiculos;
+    setEditVehicleId(idVeh);
+    const idMarca = v.idmarcas ?? v.idMarcas ?? '';
+    if (idMarca) {
+      try {
+        const modData = await fetchModelosByMarca(idMarca);
+        setModelos(Array.isArray(modData) ? modData : []);
+      } catch {
+        setModelos([]);
+      }
+    } else {
+      setModelos([]);
+    }
+    setVehicleForm({
+      idusuarios: String(v.idusuarios ?? v.idUsuarios ?? ''),
+      idmarcas: String(idMarca),
+      idmodelos: String(v.idmodelos ?? v.idModelos ?? ''),
+      idanio: String(v.idanio ?? v.idAnio ?? ''),
+      idmotores: String(v.idmotores ?? v.idMotores ?? ''),
       placa: v.placa || '',
       vin: v.vin || '',
       color: v.color || '',
-      kilometraje: v.kilometraje || '',
+      kilometraje: v.kilometraje ? String(v.kilometraje) : '',
     });
-    setEditando(true);
-    setShowModal(true);
+    setShowVehicleModal(true);
   };
 
-  const eliminarVehiculo = async (id) => {
-    if (!window.confirm('¿Eliminar este vehículo? Esta acción no se puede deshacer.')) return;
+  const handleSaveVehicle = async (e) => {
+    e.preventDefault();
     try {
-      await deleteVehiculo(id);
-      toast.success('Vehículo eliminado correctamente.');
+      setSavingVehicle(true);
+      const payload = {
+        idUsuarios: Number(vehicleForm.idusuarios),
+        idMarcas: Number(vehicleForm.idmarcas),
+        idModelos: Number(vehicleForm.idmodelos),
+        idAnio: Number(vehicleForm.idanio),
+        idMotores: vehicleForm.idmotores ? Number(vehicleForm.idmotores) : null,
+        placa: vehicleForm.placa.trim(),
+        vin: vehicleForm.vin.trim(),
+        color: vehicleForm.color.trim(),
+        kilometraje: vehicleForm.kilometraje ? Number(vehicleForm.kilometraje) : null,
+      };
+      if (editVehicleId) {
+        await updateVehiculo(editVehicleId, payload);
+        mostrarToast('Vehículo actualizado correctamente');
+      } else {
+        await createVehiculo(payload);
+        mostrarToast('Vehículo registrado correctamente');
+      }
+      setShowVehicleModal(false);
       await loadData();
     } catch (err) {
-      toast.error(err.message || 'Error al eliminar el vehículo');
+      setError(err.message || 'No se pudo guardar el vehículo');
+    } finally {
+      setSavingVehicle(false);
     }
   };
 
-  const cerrarModal = () => {
-    setShowModal(false);
-    setEditando(false);
-    setNuevo({
-      id: null, idMarcas: '', idModelos: '', idAnio: '', idMotores: '', idUsuarios: '',
-      placa: '', vin: '', color: '', kilometraje: ''
+  const handleDeleteVehicle = async (v) => {
+    const idVeh = v.id ?? v.idVehiculos;
+    if (!window.confirm(`¿Eliminar el vehículo ${v.marca || ''} ${v.modelo || ''}?`)) return;
+    try {
+      await deleteVehiculo(idVeh);
+      mostrarToast('Vehículo eliminado');
+      if (selectedVehicleId === idVeh) setSelectedVehicleId(null);
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Error al eliminar el vehículo');
+    }
+  };
+
+  // Modal de cliente: abrir nuevo / editar
+  const openNewClientModal = () => {
+    setEditClientId(null);
+    setClientError('');
+    setClientForm({ name: '', lastname: '', email: '', phone: '', password: '' });
+    setShowClientModal(true);
+  };
+
+  const openEditClientModal = () => {
+    if (!activeClient) return;
+    setEditClientId(activeClient.id);
+    setClientError('');
+    setClientForm({
+      name: activeClient.name || '',
+      lastname: activeClient.lastname || '',
+      email: activeClient.email || '',
+      phone: activeClient.phone || '',
+      password: '',
     });
+    setShowClientModal(true);
+  };
+
+  const handleSaveClient = async (e) => {
+    e.preventDefault();
+    setClientError('');
+
+    const nameTrim = clientForm.name.trim();
+    const emailTrim = clientForm.email.trim().toLowerCase();
+
+    if (!nameTrim || !emailTrim) {
+      setClientError('Nombre y correo electrónico son obligatorios.');
+      return;
+    }
+
+    const duplicateEmail = usuarios.find(
+      (u) => (u.email || '').toLowerCase() === emailTrim && Number(u.id) !== Number(editClientId)
+    );
+    if (duplicateEmail) {
+      setClientError('Ya existe un usuario registrado con este correo electrónico.');
+      return;
+    }
+
+    if (!editClientId && clientForm.password.trim().length < 6) {
+      setClientError('La contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+
+    try {
+      setSavingClient(true);
+      const res = await saveUser({
+        id: editClientId || undefined,
+        name: nameTrim,
+        lastname: clientForm.lastname.trim(),
+        email: emailTrim,
+        phone: clientForm.phone.trim(),
+        password: clientForm.password.trim() || undefined,
+        role: editClientId ? activeClient?.role || 'Cliente' : 'Cliente',
+      });
+
+      if (!res?.success) {
+        setClientError(res?.error || 'No se pudo guardar el cliente');
+        return;
+      }
+
+      setShowClientModal(false);
+      mostrarToast(editClientId ? 'Cliente actualizado correctamente' : 'Cliente registrado correctamente');
+      await loadData();
+      if (res.user?.id) setSelectedClientId(Number(res.user.id));
+    } catch (err) {
+      setClientError(err.message || 'No se pudo guardar el cliente');
+    } finally {
+      setSavingClient(false);
+    }
   };
 
   return (
     <AdminLayout activeTab="vehiculos">
-      <div className="p-8 max-w-7xl mx-auto">
-        {/* Header */}
-        <div className="flex justify-between items-center mb-8 text-left">
+      <div className="space-y-5">
+        {/* Encabezado */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <h2 className="text-3xl font-bold text-gray-900 mb-1">Gestión de Vehículos</h2>
-            <p className="text-gray-500 text-sm">Administra los vehículos y sus propietarios</p>
+            <h1 className="text-2xl font-bold text-[#101C3D] tracking-tight">Clientes</h1>
+            <p className="text-sm text-slate-500 mt-0.5">
+              Consulta clientes, sus vehículos y el historial de atención de cada unidad.
+            </p>
           </div>
-          <button 
-            type="button" 
-            onClick={() => { cerrarModal(); setShowModal(true); }} 
-            className="bg-[#1a56db] text-white px-5 py-2.5 rounded-lg font-medium hover:bg-blue-700 transition flex items-center gap-2"
-          >
-            <span className="text-lg leading-none">+</span> Registrar vehiculo
-          </button>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={openNewClientModal}
+              className="inline-flex items-center gap-2 bg-[#1D64F2] hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+            >
+              <span>+</span>
+              <span>Nuevo cliente</span>
+            </button>
+          </div>
         </div>
 
-        {/* Search Bar */}
-        <div className="mb-8 relative">
-          <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-            <svg className="h-5 w-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
+        {/* Toast & Error */}
+        {toast && (
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 px-4 py-3 rounded-xl text-sm font-medium">
+            {toast}
           </div>
+        )}
+        {error && (
+          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm font-medium flex items-center justify-between">
+            <span>{error}</span>
+            <button type="button" onClick={() => setError('')} className="text-xs font-bold underline">
+              Cerrar
+            </button>
+          </div>
+        )}
+
+        {/* Buscador */}
+        <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-2.5 shadow-xs flex items-center gap-3">
+          <svg className="w-4 h-4 text-slate-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z" />
+          </svg>
           <input
             type="text"
-            className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-gray-700 shadow-sm"
-            placeholder="Buscar por marca, modelo, placa o propietario..."
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
+            placeholder="Buscar por cliente, teléfono, correo o placa..."
+            className="w-full text-sm text-slate-700 placeholder-slate-400 outline-none bg-transparent"
           />
+          {busqueda && (
+            <button
+              type="button"
+              onClick={() => setBusqueda('')}
+              className="text-xs text-slate-400 hover:text-slate-600 font-medium"
+            >
+              Limpiar
+            </button>
+          )}
         </div>
 
-        {/* Vehicle Cards Grid */}
+        {/* Contenido Maestro-Detalle */}
         {loading ? (
-          <p className="text-center text-gray-500">Cargando vehículos...</p>
-        ) : vehiculosFiltrados.length === 0 ? (
-          <p className="text-center text-gray-500">No hay vehículos registrados.</p>
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center text-sm text-slate-400">
+            Cargando clientes y vehículos...
+          </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 text-left">
-            {vehiculosFiltrados.map(v => (
-              <div key={v.id} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
-                
-                {/* Card Header (Blue) */}
-                <div className="bg-[#1a56db] p-5 text-white relative">
-                  <div className="flex justify-between items-start mb-4">
-                    <div className="bg-white/20 p-2 rounded-lg">
-                      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 18.75a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 01-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 00-3.213-9.193 2.056 2.056 0 00-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 00-10.026 0 1.106 1.106 0 00-.987 1.106v7.635m12-6.677v6.677h3.351a.75.75 0 01.696.471z" />
-                      </svg>
-                    </div>
-                    <div className="flex gap-2 text-white/80">
-                      <button onClick={() => prepararEdicion(v)} className="hover:text-white transition-colors">
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" />
-                        </svg>
-                      </button>
-                      <button onClick={() => eliminarVehiculo(v.id)} className="hover:text-white transition-colors">
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                        </svg>
-                      </button>
-                    </div>
-                  </div>
-                  <h3 className="text-xl font-bold">{v.marca} {v.modelo}</h3>
-                  <p className="text-blue-100 text-sm mt-1">{v.año}</p>
-                </div>
-
-                {/* Card Details */}
-                <div className="p-5 flex-1 flex flex-col justify-between">
-                  <div>
-                    <div className="flex justify-between items-center py-2.5 border-b border-gray-50/50">
-                      <span className="text-xs text-gray-500 uppercase tracking-wider">Placa</span>
-                      <span className="font-medium text-gray-900 text-sm">{v.placa}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-2.5 border-b border-gray-50/50">
-                      <span className="text-xs text-gray-500 uppercase tracking-wider">VIN</span>
-                      <span className="font-medium text-gray-900 text-[11px] truncate max-w-[150px]">{v.vin}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-2.5 border-b border-gray-50/50">
-                      <span className="text-xs text-gray-500 uppercase tracking-wider">Color</span>
-                      <span className="font-medium text-gray-900 text-sm">{v.color}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-2.5 border-b border-gray-50/50">
-                      <span className="text-xs text-gray-500 uppercase tracking-wider">Kilometraje</span>
-                      <span className="font-medium text-gray-900 text-sm">{v.kilometraje} km</span>
-                    </div>
-                  </div>
-                  
-                  {/* Owner info */}
-                  <div className="mt-6 flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-500">
-                      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
-                      </svg>
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-sm font-medium text-gray-900">{v.propietario_nombre}</span>
-                      <span className="text-xs text-gray-500">{v.propietario_correo}</span>
-                    </div>
-                  </div>
-
-                  {/* Card Actions */}
-                  <div className="mt-5 flex gap-3">
-                    <button onClick={() => prepararEdicion(v)} className="flex-1 bg-gray-100 text-gray-700 py-2 rounded-lg text-sm font-semibold hover:bg-gray-200 transition-colors">
-                      Editar
-                    </button>
-                  </div>
-                </div>
+          <div className="grid grid-cols-1 lg:grid-cols-[310px_1fr] gap-5 items-start">
+            {/* Columna izquierda: Lista de clientes */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
+              <div className="mb-4">
+                <h2 className="text-sm font-bold text-[#101C3D]">Clientes</h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {clientesFiltrados.length}{' '}
+                  {clientesFiltrados.length === 1 ? 'cliente visible' : 'clientes visibles'}
+                </p>
               </div>
-            ))}
+
+              {clientesFiltrados.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  No se encontraron clientes con ese criterio.
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-[600px] overflow-y-auto pr-0.5">
+                  {clientesFiltrados.map((cliente) => {
+                    const isSelected = activeClient?.id === cliente.id;
+                    const count = cliente.vehiculos.length;
+                    return (
+                      <button
+                        key={cliente.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedClientId(cliente.id);
+                          setSelectedVehicleId(
+                            cliente.vehiculos[0]?.id ?? cliente.vehiculos[0]?.idVehiculos ?? null
+                          );
+                        }}
+                        className={`w-full text-left p-4 rounded-xl border transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#F0F5FF] border-[#BFDBFE]'
+                            : 'bg-white border-slate-200/80 hover:border-slate-300 hover:bg-slate-50/60'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-[#101C3D] truncate">
+                            {cliente.fullName}
+                          </div>
+                          <div className="text-xs text-slate-500 truncate mt-0.5">
+                            {cliente.email || 'Sin correo'}
+                          </div>
+                          <div
+                            className={`text-xs font-semibold mt-2 ${
+                              isSelected ? 'text-[#1D64F2]' : 'text-slate-500'
+                            }`}
+                          >
+                            {count} {count === 1 ? 'vehículo registrado' : 'vehículos registrados'}
+                          </div>
+                        </div>
+                        <span
+                          className={`text-base font-semibold shrink-0 ${
+                            isSelected ? 'text-[#1D64F2]' : 'text-slate-400'
+                          }`}
+                        >
+                          ›
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Columna derecha: Detalle del cliente y sus vehículos */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs min-h-[480px]">
+              {!activeClient ? (
+                <div className="h-full flex flex-col items-center justify-center py-20 text-center">
+                  <p className="text-sm font-semibold text-slate-600">Selecciona un cliente</p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Aquí verás sus unidades registradas y el historial de servicios.
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  {/* Cabecera del cliente */}
+                  <div className="flex flex-wrap items-start justify-between gap-3 pb-5 border-b border-slate-100">
+                    <div>
+                      <h2 className="text-xl font-bold text-[#101C3D]">{activeClient.fullName}</h2>
+                      <p className="text-xs text-slate-500 mt-1">
+                        {activeClient.email || 'Sin correo registrado'}
+                        {activeClient.phone ? ` · ${activeClient.phone}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={openNewVehicleModal}
+                        className="px-3.5 py-2 rounded-xl border border-blue-200 bg-[#F0F5FF] text-xs font-semibold text-[#1D64F2] hover:bg-blue-100/70 transition-colors cursor-pointer"
+                      >
+                        + Agregar vehículo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openEditClientModal}
+                        className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                      >
+                        Editar cliente
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Vehículos registrados */}
+                  <div className="pt-5">
+                    <h3 className="text-sm font-bold text-[#101C3D]">Vehículos registrados</h3>
+                    <p className="text-xs text-slate-400 mt-0.5 mb-3.5">
+                      Selecciona una unidad para consultar su historial.
+                    </p>
+
+                    {activeClient.vehiculos.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center">
+                        <p className="text-sm text-slate-500">
+                          Este cliente aún no tiene vehículos registrados.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={openNewVehicleModal}
+                          className="mt-3 px-4 py-2 rounded-lg bg-[#1D64F2] text-white text-xs font-semibold hover:bg-blue-700 transition-colors cursor-pointer"
+                        >
+                          + Registrar primer vehículo
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                        {activeClient.vehiculos.map((v) => {
+                          const vId = v.id ?? v.idVehiculos;
+                          const isVehSelected = (activeVehicle?.id ?? activeVehicle?.idVehiculos) === vId;
+                          const anioVal = v.anio || v['año'] || 'Sin año';
+                          return (
+                            <div
+                              key={vId}
+                              onClick={() => setSelectedVehicleId(vId)}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') setSelectedVehicleId(vId);
+                              }}
+                              className={`p-4 rounded-xl border transition-all cursor-pointer ${
+                                isVehSelected
+                                  ? 'bg-[#F0F5FF] border-[#BFDBFE]'
+                                  : 'bg-white border-slate-200/80 hover:border-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="text-sm font-bold text-[#101C3D] uppercase">
+                                  {v.marca || 'Sin marca'} {v.modelo || ''}
+                                </div>
+                                <div
+                                  className="flex items-center gap-1"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditVehicleModal(v)}
+                                    title="Editar vehículo"
+                                    className="text-[11px] font-medium text-slate-500 hover:text-[#1D64F2] px-1.5 py-0.5 rounded hover:bg-white/80 cursor-pointer"
+                                  >
+                                    Editar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteVehicle(v)}
+                                    title="Eliminar vehículo"
+                                    className="text-[11px] font-medium text-slate-400 hover:text-red-600 px-1.5 py-0.5 rounded hover:bg-white/80 cursor-pointer"
+                                  >
+                                    Quitar
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="text-xs text-slate-500 mt-1">
+                                {anioVal} · {v.placa ? `Placa ${v.placa}` : 'Placa no registrada'}
+                              </div>
+                              <div className="text-xs font-semibold text-[#1D64F2] mt-3">
+                                {isVehSelected ? 'Seleccionado' : 'Ver historial ›'}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Información del vehículo */}
+                  {activeVehicle && (
+                    <>
+                      <div className="pt-6 mt-6 border-t border-slate-100">
+                        <h3 className="text-sm font-bold text-[#101C3D] mb-3.5">
+                          Información del vehículo
+                        </h3>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pb-6 border-b border-slate-100">
+                          <div>
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              PLACA
+                            </div>
+                            <div className="text-sm font-medium text-slate-700 mt-1">
+                              {activeVehicle.placa || 'No registrada'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              VIN
+                            </div>
+                            <div className="text-sm font-medium text-slate-700 mt-1 break-all">
+                              {activeVehicle.vin || 'No registrado'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              COLOR
+                            </div>
+                            <div className="text-sm font-medium text-slate-700 mt-1">
+                              {activeVehicle.color || 'No registrado'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              KILOMETRAJE
+                            </div>
+                            <div className="text-sm font-medium text-slate-700 mt-1">
+                              {activeVehicle.kilometraje
+                                ? `${Number(activeVehicle.kilometraje).toLocaleString()} km`
+                                : 'No registrado'}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Historial de servicios */}
+                      <div className="pt-6">
+                        <div className="flex items-start justify-between gap-2 mb-4">
+                          <div>
+                            <h3 className="text-sm font-bold text-[#101C3D]">Historial de servicios</h3>
+                            <p className="text-xs text-slate-400 mt-0.5 uppercase">
+                              {activeVehicle.marca || ''} {activeVehicle.modelo || ''} ·{' '}
+                              {activeVehicle.anio || activeVehicle['año'] || 'Sin año'}
+                            </p>
+                          </div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            {historialServicios.length}{' '}
+                            {historialServicios.length === 1 ? 'registro' : 'registros'}
+                          </span>
+                        </div>
+
+                        {historialServicios.length === 0 ? (
+                          <div className="rounded-xl border border-slate-200/80 p-5 text-center text-xs text-slate-400">
+                            Aún no hay servicios ni citas registradas para esta unidad.
+                          </div>
+                        ) : (
+                          <div className="space-y-3">
+                            {historialServicios.map((item) => (
+                              <div
+                                key={item.key}
+                                className="rounded-xl border border-slate-200/80 p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-2"
+                              >
+                                <div>
+                                  <div className="text-sm font-bold text-[#101C3D]">
+                                    {item.titulo}
+                                  </div>
+                                  <div className="text-xs text-slate-400 mt-0.5">
+                                    {item.subtitulo}
+                                  </div>
+                                  <div className="text-xs text-slate-600 mt-2">
+                                    {item.descripcion}
+                                  </div>
+                                </div>
+                                <span
+                                  className={`text-xs font-semibold shrink-0 ${getStatusBadgeStyle(
+                                    item.estado
+                                  )}`}
+                                >
+                                  {item.estado}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
 
-      {/* Modal */}
-      {showModal && (
-        <div className="fixed inset-0 bg-black/40 z-[100] flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden flex flex-col my-8 text-left">
-            
-            {/* Header */}
-            <div className="flex justify-between items-center p-6 border-b border-gray-100 shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-blue-50 text-blue-600 rounded-lg flex items-center justify-center">
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 18.75a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 01-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 00-3.213-9.193 2.056 2.056 0 00-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 00-10.026 0 1.106 1.106 0 00-.987 1.106v7.635m12-6.677v6.677h3.351a.75.75 0 01.696.471z" />
-                  </svg>
-                </div>
-                <h2 className="text-xl font-bold text-gray-900">{editando ? 'Editar vehículo' : 'Registrar nuevo vehículo'}</h2>
-              </div>
-              <button type="button" onClick={cerrarModal} className="text-gray-400 hover:text-gray-600 hover:bg-gray-50 p-1.5 rounded-lg transition-colors">
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                </svg>
+      {/* Modal: Nuevo / Editar Cliente */}
+      {showClientModal && (
+        <div className="fixed inset-0 bg-black/45 z-[100] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
+              <h3 className="text-lg font-bold text-[#101C3D]">
+                {editClientId ? 'Editar cliente' : 'Nuevo cliente'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowClientModal(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
+              >
+                ✕
               </button>
             </div>
-
-            {/* Form Body */}
-            <div className="p-6 overflow-y-auto max-h-[70vh]">
-              <form id="vehiculoForm" onSubmit={manejarEnvio} className="space-y-6">
-                
-                {/* Propietario section */}
+            <form onSubmit={handleSaveClient} className="p-6 space-y-4">
+              {clientError && (
+                <div className="bg-red-50 border border-red-200 text-red-700 px-3.5 py-2.5 rounded-xl text-xs font-medium">
+                  {clientError}
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <h3 className="text-md font-bold text-gray-900 mb-4">Propietario</h3>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">Seleccionar Cliente <span className="text-red-500">*</span></label>
-                  <select 
-                    className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white font-medium" 
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nombre *
+                  </label>
+                  <input
+                    type="text"
                     required
-                    value={nuevo.idUsuarios} 
-                    onChange={e => setNuevo({...nuevo, idUsuarios: e.target.value})}
+                    value={clientForm.name}
+                    onChange={(e) => setClientForm({ ...clientForm, name: e.target.value })}
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                    placeholder="Ej. Sofía"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Apellidos
+                  </label>
+                  <input
+                    type="text"
+                    value={clientForm.lastname}
+                    onChange={(e) => setClientForm({ ...clientForm, lastname: e.target.value })}
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                    placeholder="Ej. Padilla"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Correo electrónico *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={clientForm.email}
+                  onChange={(e) => setClientForm({ ...clientForm, email: e.target.value })}
+                  className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                  placeholder="cliente@correo.com"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Teléfono
+                </label>
+                <input
+                  type="tel"
+                  value={clientForm.phone}
+                  onChange={(e) => setClientForm({ ...clientForm, phone: e.target.value })}
+                  className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                  placeholder="8611283892"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {editClientId ? 'Nueva contraseña (opcional)' : 'Contraseña *'}
+                </label>
+                <input
+                  type="password"
+                  required={!editClientId}
+                  value={clientForm.password}
+                  onChange={(e) => setClientForm({ ...clientForm, password: e.target.value })}
+                  className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                  placeholder={editClientId ? 'Dejar vacío para mantener' : 'Mínimo 6 caracteres'}
+                />
+              </div>
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowClientModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingClient}
+                  className="px-5 py-2 rounded-xl bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                >
+                  {savingClient ? 'Guardando...' : editClientId ? 'Guardar cambios' : 'Crear cliente'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Nuevo / Editar Vehículo */}
+      {showVehicleModal && (
+        <div className="fixed inset-0 bg-black/45 z-[100] flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden my-8">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
+              <h3 className="text-lg font-bold text-[#101C3D]">
+                {editVehicleId ? 'Editar vehículo' : 'Registrar vehículo'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowVehicleModal(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleSaveVehicle} className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Propietario *
+                </label>
+                <select
+                  required
+                  value={vehicleForm.idusuarios}
+                  onChange={(e) => setVehicleForm({ ...vehicleForm, idusuarios: e.target.value })}
+                  className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm bg-white focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                >
+                  <option value="">-- Seleccionar cliente --</option>
+                  {usuarios.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {`${u.name || ''} ${u.lastname || ''}`.trim() || u.email} ({u.email})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Marca *</label>
+                  <select
+                    required
+                    value={vehicleForm.idmarcas}
+                    onChange={(e) => handleMarcaChange(e.target.value)}
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm bg-white focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
                   >
-                    <option value="">Seleccionar cliente</option>
-                    {usuarios.map(u => (
-                      <option key={u.id} value={u.id}>{u.name} ({u.email})</option>
-                    ))}
+                    <option value="">-- Marca --</option>
+                    {marcas.map((m) => {
+                      const id = m.idmarcas ?? m.idMarcas ?? m.id;
+                      return (
+                        <option key={id} value={id}>
+                          {m.nombre}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
-
-                <hr className="border-gray-100" />
-
-                {/* Información del vehículo section */}
                 <div>
-                  <h3 className="text-md font-bold text-gray-900 mb-4">Información del vehículo</h3>
-                  
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-700 mb-1.5">Marca <span className="text-red-500">*</span></label>
-                      <select className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white font-medium" required
-                        value={nuevo.idMarcas} onChange={e => setNuevo({...nuevo, idMarcas: e.target.value})}>
-                        <option value="">Seleccionar marca</option>
-                        {marcas.map(m => {
-                          const mId = m.idmarca || m.idMarcas || m.idmarcas || m.id;
-                          return <option key={mId} value={mId}>{m.nombre}</option>
-                        })}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-700 mb-1.5">Modelo <span className="text-red-500">*</span></label>
-                      <select className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white font-medium" required
-                        value={nuevo.idModelos} onChange={e => setNuevo({...nuevo, idModelos: e.target.value})} disabled={!nuevo.idMarcas}>
-                        <option value="">Seleccionar modelo</option>
-                        {modelos.map(m => {
-                          const mId = m.idmodelo ?? m.idModelos ?? m.id;
-                          return <option key={mId} value={mId}>{m.nombre}</option>;
-                        })}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-700 mb-1.5">Año <span className="text-red-500">*</span></label>
-                      <select className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white font-medium" required
-                        value={nuevo.idAnio} onChange={e => setNuevo({...nuevo, idAnio: e.target.value})}>
-                        <option value="">Seleccionar año</option>
-                        {anios.map(a => {
-                          const aId = a.idanio ?? a.idAnio ?? a.id;
-                          const aLabel = a.anio ?? a.nombre ?? aId;
-                          return <option key={aId} value={aId}>{aLabel}</option>;
-                        })}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-700 mb-1.5">Placa <span className="text-red-500">*</span></label>
-                      <input type="text" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" required
-                        value={nuevo.placa} onChange={e => setNuevo({...nuevo, placa: e.target.value})} placeholder="ABC-123-XYZ" />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-700 mb-1.5">VIN (Número de serie) <span className="text-red-500">*</span></label>
-                      <input type="text" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" required
-                        value={nuevo.vin} onChange={e => setNuevo({...nuevo, vin: e.target.value})} placeholder="1HGBH41JXMN109186" />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-700 mb-1.5">Color <span className="text-red-500">*</span></label>
-                      <input type="text" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" required
-                        value={nuevo.color} onChange={e => setNuevo({...nuevo, color: e.target.value})} placeholder="Blanco, Negro, Gris..." />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-700 mb-1.5">Motor <span className="text-red-500">*</span></label>
-                      <select className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white font-medium" required
-                        value={nuevo.idMotores} onChange={e => setNuevo({...nuevo, idMotores: e.target.value})}>
-                        <option value="">Seleccionar motor</option>
-                        {motores.map(m => {
-                          const mId = m.idmotor ?? m.idMotores ?? m.id;
-                          return <option key={mId} value={mId}>{m.nombre}</option>;
-                        })}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-700 mb-1.5">Kilometraje actual <span className="text-red-500">*</span></label>
-                      <input type="number" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" required
-                        value={nuevo.kilometraje} onChange={e => setNuevo({...nuevo, kilometraje: e.target.value})} placeholder="45230" />
-                    </div>
-                  </div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Modelo *</label>
+                  <select
+                    required
+                    disabled={!vehicleForm.idmarcas}
+                    value={vehicleForm.idmodelos}
+                    onChange={(e) => setVehicleForm({ ...vehicleForm, idmodelos: e.target.value })}
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm bg-white disabled:bg-slate-50 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                  >
+                    <option value="">-- Modelo --</option>
+                    {modelos.map((m) => {
+                      const id = m.idmodelo ?? m.idModelos ?? m.id;
+                      return (
+                        <option key={id} value={id}>
+                          {m.nombre}
+                        </option>
+                      );
+                    })}
+                  </select>
                 </div>
+              </div>
 
-              </form>
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Año *</label>
+                  <select
+                    required
+                    value={vehicleForm.idanio}
+                    onChange={(e) => setVehicleForm({ ...vehicleForm, idanio: e.target.value })}
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm bg-white focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                  >
+                    <option value="">-- Año --</option>
+                    {anios.map((a) => {
+                      const id = a.idanio ?? a.idAnio ?? a.id;
+                      return (
+                        <option key={id} value={id}>
+                          {a.anio ?? a['año'] ?? a.nombre}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Motor</label>
+                  <select
+                    value={vehicleForm.idmotores}
+                    onChange={(e) => setVehicleForm({ ...vehicleForm, idmotores: e.target.value })}
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm bg-white focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                  >
+                    <option value="">-- Opcional --</option>
+                    {motores.map((m) => {
+                      const id = m.idmotores ?? m.idMotores ?? m.id;
+                      return (
+                        <option key={id} value={id}>
+                          {m.nombre}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              </div>
 
-            {/* Modal Footer */}
-            <div className="p-6 border-t border-gray-100 flex justify-end gap-3 shrink-0 bg-white">
-              <button type="button" onClick={cerrarModal} className="px-5 py-2.5 text-sm font-bold text-gray-600 hover:text-gray-900 transition-colors">
-                Cancelar
-              </button>
-              <button type="submit" form="vehiculoForm" className="px-6 py-2.5 text-sm font-bold text-white bg-[#1a56db] hover:bg-blue-800 rounded-lg transition-colors">
-                {editando ? 'Guardar cambios' : 'Registrar vehículo'}
-              </button>
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Placa</label>
+                  <input
+                    type="text"
+                    value={vehicleForm.placa}
+                    onChange={(e) => setVehicleForm({ ...vehicleForm, placa: e.target.value })}
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                    placeholder="Ej. ABC-123-D"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">VIN</label>
+                  <input
+                    type="text"
+                    value={vehicleForm.vin}
+                    onChange={(e) => setVehicleForm({ ...vehicleForm, vin: e.target.value })}
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                    placeholder="17 caracteres"
+                  />
+                </div>
+              </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Color</label>
+                  <input
+                    type="text"
+                    value={vehicleForm.color}
+                    onChange={(e) => setVehicleForm({ ...vehicleForm, color: e.target.value })}
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                    placeholder="Ej. Gris metálico"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Kilometraje
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={vehicleForm.kilometraje}
+                    onChange={(e) =>
+                      setVehicleForm({ ...vehicleForm, kilometraje: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                    placeholder="Ej. 64250"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowVehicleModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingVehicle}
+                  className="px-5 py-2 rounded-xl bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                >
+                  {savingVehicle
+                    ? 'Guardando...'
+                    : editVehicleId
+                    ? 'Guardar cambios'
+                    : 'Registrar vehículo'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

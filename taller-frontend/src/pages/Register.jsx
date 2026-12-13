@@ -33,20 +33,18 @@ function Register() {
     return hasNumbers && isLongEnough;
   };
 
-  const checkExistingUser = async (email, name) => {
+  const checkExistingUser = async (emailToCheck) => {
+    if (!emailToCheck || !emailToCheck.trim()) return true;
     try {
       const response = await fetch(`${import.meta.env.VITE_API_BASE || import.meta.env.VITE_API_URL || ''}/api/users`);
       if (response.ok) {
         const users = await response.json();
-        const existingEmail = users.find(user => user.email.toLowerCase() === email.toLowerCase());
-        const existingName = users.find(user => user.name.toLowerCase() === name.toLowerCase());
+        const existingEmail = users.find(
+          user => user.email?.toLowerCase() === emailToCheck.trim().toLowerCase()
+        );
 
         if (existingEmail) {
           setEmailError("Este correo electrónico ya está registrado");
-          return false;
-        }
-        if (existingName) {
-          setNameError("Este nombre ya está registrado");
           return false;
         }
       }
@@ -125,9 +123,9 @@ function Register() {
       return;
     }
 
-    // Check for existing users
-    const usersAvailable = await checkExistingUser(email, name);
-    if (!usersAvailable) {
+    // Check for existing email
+    const emailAvailable = await checkExistingUser(email);
+    if (!emailAvailable) {
       setError("Corrige los errores marcados antes de continuar.");
       return;
     }
@@ -182,10 +180,7 @@ function Register() {
                   setName(e.target.value);
                   if (nameError) setNameError("");
                 }}
-                onBlur={(e) => {
-                  validateNameField();
-                  checkExistingUser(email, e.target.value);
-                }}
+                onBlur={validateNameField}
                 placeholder="Juan"
                 className={`w-full px-4 py-3 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent ${nameError ? 'border-red-500 border' : 'border border-gray-300'}`}
               />
@@ -222,7 +217,7 @@ function Register() {
                 }}
                 onBlur={(e) => {
                   validateEmailField();
-                  checkExistingUser(e.target.value, name);
+                  checkExistingUser(e.target.value);
                 }}
                 placeholder="ejemplo@correo.com"
                 className={`w-full px-4 py-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent ${emailError ? 'border-red-500' : 'border-gray-300'}`}

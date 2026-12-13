@@ -300,16 +300,6 @@ export default function AdminMantenimiento() {
     }
   };
 
-  const toggleEstado = async (mId, actualEstado) => {
-    const nuevoEstado = actualEstado === 'Completado' ? 'En proceso' : 'Completado';
-    try {
-      await updateMantenimientoEstado(mId, nuevoEstado);
-      await loadData();
-    } catch (err) {
-      toast.error(err.message);
-    }
-  };
-
   const cerrarModal = () => {
     setShowModal(false);
     setNuevo({ clienteCorreo: '', idVehiculos: '', kilometraje: '', tecnico: '', estado: 'En proceso', fecha: new Date().toISOString().split('T')[0], observaciones: '' });
@@ -437,7 +427,6 @@ export default function AdminMantenimiento() {
   const totalPendientes = mantenimientos.filter(m => m.estado === 'Pendiente de Aprobación').length;
   const totalCompletados = mantenimientos.filter(m => m.estado === 'Completado').length;
   const totalEnProceso = mantenimientos.filter(m => m.estado === 'En proceso').length;
-  const ingresosTotales = mantenimientos.reduce((acc, m) => acc + Number(m.costo_final || 0), 0);
 
   const mantenimientosFiltrados = mantenimientos.filter(m => {
     if (filtroEstado === 'Todos') return true;
@@ -454,453 +443,547 @@ export default function AdminMantenimiento() {
     }
   };
 
+  const itemsListosHoja = checklistHoja.filter(c => c.estado === 'OK' || c.estado === 'Cambiado').length;
+  const porcentajeHoja = checklistHoja.length > 0 ? Math.round((itemsListosHoja / checklistHoja.length) * 100) : 0;
+
   return (
     <AdminLayout activeTab="mantenimiento">
-      <div className="p-4 md:p-8 max-w-7xl mx-auto">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
+      <div className="px-4 sm:px-8 py-7 max-w-[1240px] mx-auto w-full text-left">
+        {/* Header */}
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
           <div>
-            <h2 className="text-3xl font-extrabold text-gray-900 tracking-tight mb-1">Centro de Mantenimiento & Inspección</h2>
-            <p className="text-gray-500 text-sm">Gestiona la hoja de requisitos en tiempo real y aprueba órdenes de servicio enviadas por técnicos</p>
+            <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight">
+              Centro de Mantenimiento &amp; Inspección
+            </h1>
+            <p className="text-slate-500 text-xs sm:text-sm mt-1">
+              Gestiona la hoja de requisitos en tiempo real y aprueba órdenes de servicio enviadas por técnicos
+            </p>
           </div>
         </div>
 
-        {/* Muestras de KPIs */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-          <div className="bg-white p-6 rounded-2xl border border-gray-200/80 shadow-sm hover:shadow-md transition">
-            <span className="text-3xl font-extrabold text-blue-600">{mantenimientos.length}</span>
-            <span className="text-sm font-medium text-gray-500 block mt-1">Servicios Registrados</span>
+        {/* 4 KPI Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          <div className="bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-600">Servicios registrados</span>
+            <span className="min-w-[36px] text-center px-2.5 py-1 rounded-lg bg-slate-100 text-slate-900 text-base font-extrabold tabular-nums">
+              {mantenimientos.length}
+            </span>
           </div>
-          <div className="bg-white p-6 rounded-2xl border border-gray-200/80 shadow-sm hover:shadow-md transition">
-            <span className="text-3xl font-extrabold text-amber-600">{totalPendientes}</span>
-            <span className="text-sm font-medium text-gray-500 block mt-1">Órdenes por Aprobar</span>
+          <div className="bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-600">Órdenes por aprobar</span>
+            <span className="min-w-[36px] text-center px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 text-base font-extrabold tabular-nums">
+              {totalPendientes}
+            </span>
           </div>
-          <div className="bg-white p-6 rounded-2xl border border-gray-200/80 shadow-sm hover:shadow-md transition">
-            <span className="text-3xl font-extrabold text-indigo-600">{totalEnProceso}</span>
-            <span className="text-sm font-medium text-gray-500 block mt-1">En Proceso (Live)</span>
+          <div className="bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-600">En proceso (Live)</span>
+            <span className="min-w-[36px] text-center px-2.5 py-1 rounded-lg bg-[#EEF4FF] text-[#1D64F2] text-base font-extrabold tabular-nums">
+              {totalEnProceso}
+            </span>
           </div>
-          <div className="bg-white p-6 rounded-2xl border border-gray-200/80 shadow-sm hover:shadow-md transition">
-            <span className="text-3xl font-extrabold text-emerald-600">{totalCompletados}</span>
-            <span className="text-sm font-medium text-gray-500 block mt-1">Completados</span>
+          <div className="bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-600">Completados</span>
+            <span className="min-w-[36px] text-center px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-base font-extrabold tabular-nums">
+              {totalCompletados}
+            </span>
           </div>
         </div>
 
-        {/* Barra de Filtros */}
-        <div className="bg-white p-3 rounded-2xl border border-gray-200/80 shadow-sm mb-6 flex flex-wrap gap-2 items-center">
-          <span className="text-xs font-bold text-gray-500 uppercase px-3">Filtrar por:</span>
-          {['Todos', 'Pendiente de Aprobación', 'En proceso', 'Completado'].map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setFiltroEstado(st)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition ${
-                filtroEstado === st
-                  ? 'bg-blue-600 text-white shadow-md'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-              }`}
-            >
-              {st === 'Pendiente de Aprobación' ? `📝 Órdenes por Aprobar (${totalPendientes})` : st}
-            </button>
-          ))}
-        </div>
+        {/* Contenedor principal: Órdenes de servicio */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-xs">
+          <h2 className="text-base font-bold text-slate-900 mb-4">Órdenes de servicio</h2>
 
-        {loading ? (
-          <div className="text-center py-16 text-gray-400 font-medium">Cargando mantenimientos e inspecciones...</div>
-        ) : (
-          <div className="space-y-4">
-            {mantenimientosFiltrados.length === 0 ? (
-              <div className="text-center py-12 bg-white rounded-2xl border border-gray-200/80 text-gray-400 font-medium">
-                No hay mantenimientos ni órdenes de servicio con el filtro seleccionado.
-              </div>
-            ) : (
-              mantenimientosFiltrados.map(m => {
+          {/* Pestañas de filtro */}
+          <div className="inline-flex flex-wrap bg-slate-100 p-1 rounded-xl gap-1 mb-5">
+            {[
+              { value: 'Todos', label: 'Todos' },
+              { value: 'Pendiente de Aprobación', label: `Órdenes por aprobar (${totalPendientes})` },
+              { value: 'En proceso', label: 'En proceso' },
+              { value: 'Completado', label: 'Completado' },
+            ].map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => setFiltroEstado(tab.value)}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  filtroEstado === tab.value
+                    ? 'bg-[#1D64F2] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {loading ? (
+            <div className="text-center py-14 text-slate-400 text-sm font-medium">
+              Cargando mantenimientos e inspecciones...
+            </div>
+          ) : mantenimientosFiltrados.length === 0 ? (
+            <div className="text-center py-12 rounded-xl border border-dashed border-slate-200 text-slate-400 text-sm">
+              No hay mantenimientos ni órdenes de servicio con el filtro seleccionado.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {mantenimientosFiltrados.map(m => {
                 const servicioBaseName = m.servicios && m.servicios.length > 0 ? m.servicios[0].nombre : 'Mantenimiento General';
                 const partesArray = m.productos ? m.productos.map(p => `${p.nombre} x${p.cantidad}`) : [];
-                const totalItemsChecklist = m.checklist ? m.checklist.length : 8;
+                const totalItemsChecklist = m.checklist && m.checklist.length > 0 ? m.checklist.length : 8;
                 const itemsListos = m.checklist ? m.checklist.filter(c => c.estado === 'OK' || c.estado === 'Cambiado').length : 0;
                 const porcentajeProgreso = Math.round((itemsListos / totalItemsChecklist) * 100);
                 const esPendienteRemision = m.estado === 'Pendiente de Aprobación';
 
                 return (
-                  <div key={m.id} className={`bg-white rounded-2xl border transition overflow-hidden text-left ${esPendienteRemision ? 'border-amber-300 shadow-amber-100/50 shadow-md ring-1 ring-amber-300' : 'border-gray-200/80 shadow-sm hover:shadow-md'}`}>
-                    
-                    {esPendienteRemision && (
-                      <div className="bg-amber-50 border-b border-amber-200 px-6 py-2.5 flex justify-between items-center text-xs text-amber-900 font-semibold">
-                        <span className="flex items-center gap-2">
-                          <span className="text-base">📝</span>
-                          <span>Orden de Servicio enviada por el Técnico <strong>{m.tecnico}</strong></span>
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => aprobarOrdenServicio(m.id, 'En proceso')}
-                            className="bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm"
-                          >
-                            ✓ Aprobar Orden
-                          </button>
+                  <div
+                    key={m.id}
+                    className="bg-white rounded-2xl border border-slate-200/90 p-5 hover:border-slate-300 transition-colors"
+                  >
+                    {/* Top row */}
+                    <div className="flex flex-col sm:flex-row justify-between items-start gap-3 mb-4">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <h3 className="text-base font-bold text-slate-900">{servicioBaseName}</h3>
+                          <span className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold ${
+                            m.estado === 'Completado'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : m.estado === 'Pendiente de Aprobación'
+                                ? 'bg-amber-50 text-amber-700'
+                                : 'bg-[#EEF4FF] text-[#1D64F2]'
+                          }`}>
+                            {m.estado}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-400 mt-1">
+                          Orden enviada por el técnico {m.tecnico || 'Sin asignar'} · {new Date(m.fecha).toLocaleDateString('es-ES')}
+                        </p>
+                      </div>
+
+                      <div className="sm:text-right shrink-0">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          Total de la orden
+                        </div>
+                        <div className="text-xl font-extrabold text-slate-900 tabular-nums">
+                          ${Number(m.costo_final || 0).toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 3-column details strip */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 py-4 px-4 rounded-xl bg-slate-50/70 border border-slate-100 mb-4">
+                      <div>
+                        <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                          Vehículo &amp; Propietario
+                        </div>
+                        {m.vehiculo && <div className="text-xs font-bold text-slate-800">{m.vehiculo}</div>}
+                        {m.cliente_nombre && <div className="text-xs text-slate-500">{m.cliente_nombre}</div>}
+                        <div className="text-xs font-semibold text-slate-700 mt-0.5">
+                          Km: {m.kilometraje || '—'}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                          Partes &amp; Servicios
+                        </div>
+                        {partesArray.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {partesArray.map((p, i) => (
+                              <span key={i} className="bg-white text-slate-700 border border-slate-200 text-[11px] font-medium px-2 py-0.5 rounded-md">
+                                {p}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs font-semibold text-slate-700">Sin refacciones cargadas</p>
+                        )}
+                      </div>
+
+                      <div>
+                        <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                          Progreso de inspección
+                        </div>
+                        <div className="text-xs font-semibold text-slate-700 mb-1.5">
+                          {itemsListos} de {totalItemsChecklist} requisitos verificados
+                        </div>
+                        <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className="bg-[#1D64F2] h-1.5 rounded-full transition-all duration-300"
+                            style={{ width: `${porcentajeProgreso}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Action row */}
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => abrirHojaTrabajo(m)}
+                        className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors"
+                      >
+                        <span>Hoja de requisitos</span>
+                        <span>→</span>
+                      </button>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {esPendienteRemision ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => aprobarOrdenServicio(m.id, 'En proceso')}
+                              className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold transition-colors shadow-xs"
+                            >
+                              Aprobar orden
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => aprobarOrdenServicio(m.id, 'Completado')}
+                              className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors"
+                            >
+                              Aprobar y completar
+                            </button>
+                          </>
+                        ) : m.estado !== 'Completado' ? (
                           <button
                             type="button"
                             onClick={() => aprobarOrdenServicio(m.id, 'Completado')}
-                            className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm"
+                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors shadow-xs"
                           >
-                            ✓ Aprobar & Completar
+                            Marcar como completado
                           </button>
-                        </div>
+                        ) : null}
                       </div>
-                    )}
-
-                    <div className="p-6 border-b border-gray-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                      <div className="flex gap-4 items-center">
-                        <div className="w-12 h-12 bg-blue-50 text-blue-600 rounded-xl flex items-center justify-center shrink-0 font-bold">
-                          🚗
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-3">
-                            <h3 className="text-lg font-bold text-gray-900">{servicioBaseName}</h3>
-                            <span className={`px-3 py-0.5 rounded-full text-xs font-bold ${
-                              m.estado === 'Completado'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : m.estado === 'Pendiente de Aprobación'
-                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                                : 'bg-blue-100 text-blue-700'
-                            }`}>
-                              {m.estado}
-                            </span>
-                          </div>
-                          <div className="text-sm text-gray-500 flex flex-wrap items-center gap-3 mt-1">
-                            <span className="font-semibold text-gray-700">{m.vehiculo}</span>
-                            <span>•</span>
-                            <span>Técnico: <strong className="text-gray-800">{m.tecnico || 'Sin asignar'}</strong></span>
-                            <span>•</span>
-                            <span>{new Date(m.fecha).toLocaleDateString()}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-end">
-                        <button
-                          type="button"
-                          onClick={() => abrirHojaTrabajo(m)}
-                          className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-2 shadow-sm"
-                        >
-                          <span>📋 Hoja de Requisitos (Tiempo Real)</span>
-                          <span className="bg-indigo-800/60 px-2 py-0.5 rounded-lg text-[10px] font-mono">{porcentajeProgreso}%</span>
-                        </button>
-
-                        <div className="text-right">
-                          <div className="text-xl font-black text-gray-900">${Number(m.costo_final || 0).toLocaleString()}</div>
-                        </div>
-                      </div>
-                    </div>
-
-                  <div className="p-6 bg-slate-50/50 grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <div>
-                      <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Vehículo & Propietario</h4>
-                      <p className="text-sm text-gray-700 font-medium">{m.cliente_nombre}</p>
-                      <p className="text-xs text-gray-500">{m.cliente_email}</p>
-                      <p className="text-xs text-gray-600 mt-1">Km: <strong className="text-gray-800">{m.kilometraje}</strong></p>
-                    </div>
-
-                    <div>
-                      <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Partes & Servicios</h4>
-                      {partesArray.length > 0 ? (
-                        <div className="flex flex-wrap gap-1.5">
-                          {partesArray.map((p, i) => (
-                            <span key={i} className="bg-blue-50 text-blue-700 border border-blue-100 text-[11px] font-medium px-2 py-0.5 rounded-md">
-                              {p}
-                            </span>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="text-xs text-gray-400">Sin refacciones cargadas</p>
-                      )}
-                    </div>
-
-                    <div>
-                      <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Progreso de Inspección</h4>
-                      <div className="w-full bg-gray-200 rounded-full h-2.5 mb-1.5">
-                        <div className="bg-indigo-600 h-2.5 rounded-full transition-all duration-300" style={{ width: `${porcentajeProgreso}%` }}></div>
-                      </div>
-                      <p className="text-xs text-gray-500 text-right">{itemsListos} de {totalItemsChecklist} requisitos verificados</p>
                     </div>
                   </div>
-                </div>
-              );
-            }))}
+                );
+              })}
+            </div>
+          )}
+
+          {/* Footer info inside main card */}
+          <div className="flex items-center justify-between text-[11px] text-slate-400 mt-5 pt-4 border-t border-slate-100">
+            <span>{mantenimientos.length} servicios registrados</span>
+            <span>{totalPendientes} órdenes pendientes de aprobación</span>
           </div>
-        )}
+        </div>
       </div>
 
       {/* --------------------------------------------------------------------------- */}
       {/* MODAL: HOJA DE REQUISITOS E INSPECCIÓN EN TIEMPO REAL                       */}
       {/* --------------------------------------------------------------------------- */}
       {showHojaModal && mantActivo && (
-        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-[110] flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-5xl overflow-hidden flex flex-col max-h-[92vh] border border-slate-100 animate-fadeIn">
-            
-            {/* Header Modal */}
-            <div className="bg-slate-900 text-white p-6 flex justify-between items-center shrink-0">
-              <div className="flex items-center gap-4">
-                <div className="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center text-xl font-bold">
-                  📋
-                </div>
-                <div>
-                  <h3 className="text-xl font-bold tracking-tight">Hoja de Requisitos & Inspección en Tiempo Real</h3>
-                  <p className="text-xs text-slate-300 flex items-center gap-2 mt-0.5">
-                    <span>Vehículo: <strong>{mantActivo.vehiculo}</strong></span>
-                    <span>•</span>
-                    <span>Técnico: <strong>{mantActivo.tecnico}</strong></span>
-                  </p>
-                </div>
-              </div>
-              
-              <button onClick={cerrarHojaTrabajo} className="text-slate-400 hover:text-white p-2 rounded-xl hover:bg-slate-800 transition">
-                <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg>
-              </button>
-            </div>
+        <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-xs z-[110] flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl overflow-hidden flex flex-col max-h-[90vh] border border-slate-200/80 text-left">
 
-            {/* Barra de estado y progreso */}
-            <div className="bg-indigo-50 border-b border-indigo-100 px-6 py-3 flex justify-between items-center shrink-0">
-              <div className="flex items-center gap-3">
-                <span className="text-xs font-bold text-indigo-900 uppercase">Estado del Mantenimiento:</span>
-                <select
-                  value={estadoHoja}
-                  onChange={(e) => setEstadoHoja(e.target.value)}
-                  className="px-3 py-1 bg-white border border-indigo-200 rounded-lg text-xs font-bold text-indigo-900 outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="Pendiente de Aprobación">Pendiente de Aprobación</option>
-                  <option value="En proceso">En proceso</option>
-                  <option value="Completado">Completado</option>
-                </select>
-              </div>
-
-              <div className="flex items-center gap-4">
-                <div className="text-right">
-                  <span className="text-xs font-bold text-indigo-900">Total Actualizado: </span>
-                  <span className="text-lg font-black text-indigo-700">${calcularTotalHoja().toLocaleString()} MXN</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Body scrollable */}
-            <div className="p-6 overflow-y-auto flex-1 space-y-6">
-
-              {/* SECCIÓN 1: Checklist Precargado & Dinámico */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-                <div className="flex justify-between items-center mb-4">
-                  <div>
-                    <h4 className="text-base font-bold text-slate-800 flex items-center gap-2">
-                      <span className="text-indigo-600">✓</span> Lista de Verificación y Requisitos del Vehículo
-                    </h4>
-                    <p className="text-xs text-slate-500">Precargado automáticamente. El técnico puede evaluar cada punto en tiempo real.</p>
-                  </div>
-                  <span className="text-xs font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg">
-                    {checklistHoja.filter(c => c.estado === 'OK' || c.estado === 'Cambiado').length} / {checklistHoja.length} Listos
-                  </span>
-                </div>
-
-                <div className="space-y-3 mb-4">
-                  {checklistHoja.map((chk) => (
-                    <div key={chk.id} className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-100/60 transition">
-                      <div className="flex-1">
-                        <span className="text-sm font-semibold text-slate-800 block">{chk.item}</span>
-                        <input
-                          type="text"
-                          placeholder="Añadir nota u observación del componente..."
-                          value={chk.nota || ''}
-                          onChange={(e) => updateChecklistItem(chk.id, 'nota', e.target.value)}
-                          className="w-full mt-1.5 px-3 py-1 bg-white border border-slate-200 rounded-lg text-xs outline-none focus:border-indigo-500"
-                        />
-                      </div>
-
-                      {/* Botones de estado rápido */}
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => updateChecklistItem(chk.id, 'estado', 'OK')}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${chk.estado === 'OK' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-emerald-50'}`}
-                        >
-                          🟢 OK
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateChecklistItem(chk.id, 'estado', 'Atención')}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${chk.estado === 'Atención' ? 'bg-amber-500 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-amber-50'}`}
-                        >
-                          🟡 Atención
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateChecklistItem(chk.id, 'estado', 'Cambiado')}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${chk.estado === 'Cambiado' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-indigo-50'}`}
-                        >
-                          🔵 Cambiado
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Añadir nuevo requisito dinámico */}
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    placeholder="+ Agregar nuevo punto de revisión o requisito encontrado en el momento..."
-                    value={nuevoItemChecklist}
-                    onChange={(e) => setNuevoItemChecklist(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), agregarItemChecklistPersonalizado())}
-                    className="flex-1 px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={agregarItemChecklistPersonalizado}
-                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition whitespace-nowrap"
-                  >
-                    + Agregar Requisito
-                  </button>
-                </div>
-              </div>
-
-              {/* SECCIÓN 2: Servicios / Mano de obra extra en vivo */}
-              <div className="bg-emerald-50/40 border border-emerald-100 rounded-2xl p-5">
-                <h4 className="text-sm font-bold text-emerald-900 mb-3 flex items-center gap-2">
-                  <span>🛠️</span> Servicios y Mano de Obra (Tiempo Real)
-                </h4>
-
-                <div className="space-y-2 mb-3">
-                  {trabajosHoja.map((t, idx) => (
-                    <div key={idx} className="flex justify-between items-center p-3 bg-white border border-emerald-200/60 rounded-xl text-xs">
-                      <div>
-                        <strong className="text-slate-800">{t.nombre}</strong>
-                        {t.descripcion && <span className="text-slate-500 block text-[11px]">{t.descripcion}</span>}
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span className="font-bold text-emerald-800">${t.precio} MXN</span>
-                        <button
-                          type="button"
-                          onClick={() => setTrabajosHoja(trabajosHoja.filter((_, i) => i !== idx))}
-                          className="text-red-500 hover:text-red-700 font-bold"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex gap-2">
-                  <select
-                    onChange={(e) => {
-                      agregarServicioAHoja(e.target.value);
-                      e.target.value = '';
-                    }}
-                    className="flex-1 px-4 py-2 bg-white border border-emerald-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-emerald-500"
-                  >
-                    <option value="">+ Añadir servicio adicional del catálogo...</option>
-                    {serviciosDb.map(s => (
-                      <option key={s.id} value={s.id}>{s.nombre} (${s.manoObra || s.mano_obra || s.costo} MXN)</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* SECCIÓN 3: Refacciones / Repuestos extra en vivo */}
-              <div className="bg-amber-50/40 border border-amber-100 rounded-2xl p-5">
-                <h4 className="text-sm font-bold text-amber-900 mb-3 flex items-center gap-2">
-                  <span>🔩</span> Refacciones y Repuestos Utilizados (Tiempo Real)
-                </h4>
-
-                <div className="space-y-2 mb-3">
-                  {refaccionesHoja.map((r, idx) => (
-                    <div key={idx} className="flex justify-between items-center p-3 bg-white border border-amber-200/60 rounded-xl text-xs">
-                      <div>
-                        <strong className="text-slate-800">{r.nombre}</strong>
-                        <span className="text-slate-500 block text-[11px]">Cantidad: x{r.cantidad}</span>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span className="font-bold text-amber-800">${(Number(r.precio_unitario || r.precio || 0) * r.cantidad).toLocaleString()} MXN</span>
-                        <button
-                          type="button"
-                          onClick={() => setRefaccionesHoja(refaccionesHoja.filter((_, i) => i !== idx))}
-                          className="text-red-500 hover:text-red-700 font-bold"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex gap-2">
-                  <select
-                    id="selectRefaccionHoja"
-                    className="flex-1 px-4 py-2 bg-white border border-amber-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-500"
-                  >
-                    <option value="">+ Seleccionar refacción del inventario...</option>
-                    {productosDb.map(p => (
-                      <option key={p.idproductos} value={p.idproductos}>{p.nombre} (${p.precio_unitario} - Stock: {p.stock_actual})</option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const sel = document.getElementById('selectRefaccionHoja');
-                      if (sel && sel.value) {
-                        agregarRefaccionAHoja(sel.value, 1);
-                        sel.value = '';
-                      }
-                    }}
-                    className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl transition"
-                  >
-                    + Añadir Parte
-                  </button>
-                </div>
-              </div>
-
-              {/* SECCIÓN 4: Observaciones Generales del Técnico */}
+            {/* Header Modal limpio */}
+            <div className="bg-white px-6 py-5 border-b border-slate-100 flex justify-between items-start shrink-0">
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                  Observaciones Finales del Técnico
-                </label>
-                <textarea
-                  rows="3"
-                  value={observacionesHoja}
-                  onChange={(e) => setObservacionesHoja(e.target.value)}
-                  placeholder="Detalles sobre pruebas de ruta, fallas encontradas o recomendaciones para el cliente..."
-                  className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                ></textarea>
+                <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#1D64F2]">
+                  Mantenimiento / Inspección
+                </div>
+                <h3 className="text-xl font-bold text-slate-900 mt-0.5">
+                  Hoja de Requisitos &amp; Inspección en Tiempo Real
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {mantActivo.servicios?.[0]?.nombre || 'Mantenimiento General'} · Técnico: {mantActivo.tecnico || 'Sin asignar'}
+                </p>
               </div>
 
-            </div>
-
-            {/* Footer Modal */}
-            <div className="p-6 bg-slate-50 border-t border-slate-100 flex flex-col md:flex-row justify-between items-center gap-3 shrink-0">
               <button
                 type="button"
                 onClick={cerrarHojaTrabajo}
-                className="w-full md:w-auto px-5 py-2.5 text-xs font-bold text-slate-600 bg-white border border-slate-200 rounded-xl hover:bg-slate-100 transition"
+                className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center transition-colors"
+                title="Cerrar"
               >
-                Cancelar
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
               </button>
+            </div>
 
-              <div className="flex items-center gap-3 w-full md:w-auto">
-                <button
-                  type="button"
-                  disabled={guardandoHoja}
-                  onClick={() => guardarHojaTrabajo('En proceso')}
-                  className="flex-1 md:flex-initial px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition shadow-md shadow-indigo-500/20 disabled:opacity-50"
-                >
-                  💾 Guardar Avance (Tiempo Real)
-                </button>
+            {/* Body 2 columnas */}
+            <div className="p-6 overflow-y-auto flex-1 bg-[#F8FAFC]">
+              <div className="grid grid-cols-1 lg:grid-cols-[1fr_250px] gap-5 items-start">
 
-                <button
-                  type="button"
-                  disabled={guardandoHoja}
-                  onClick={() => guardarHojaTrabajo('Completado')}
-                  className="flex-1 md:flex-initial px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition shadow-md shadow-emerald-500/20 disabled:opacity-50"
-                >
-                  ✅ Completar Mantenimiento
-                </button>
+                {/* Columna Izquierda: Checklist + Servicios + Refacciones + Observaciones */}
+                <div className="space-y-5">
+                  {/* Lista de Verificación */}
+                  <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs">
+                    <h4 className="text-sm font-bold text-slate-900">
+                      Lista de Verificación y Requisitos del Vehículo
+                    </h4>
+                    <p className="text-xs text-slate-400 mt-0.5 mb-4">
+                      Precargado automáticamente. El técnico puede evaluar cada punto en tiempo real.
+                    </p>
+
+                    <div className="space-y-3 mb-4">
+                      {checklistHoja.map((chk, idx) => (
+                        <div key={chk.id} className="p-4 bg-[#F8FAFC] border border-slate-200/80 rounded-xl">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                            <div className="flex items-center gap-2.5">
+                              <span className="px-2 py-0.5 rounded-md bg-[#EEF4FF] text-[#1D64F2] text-[11px] font-bold tabular-nums">
+                                {String(idx + 1).padStart(2, '0')}
+                              </span>
+                              <span className="text-xs sm:text-sm font-bold text-slate-800">{chk.item}</span>
+                            </div>
+
+                            {/* Botones de estado */}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => updateChecklistItem(chk.id, 'estado', 'OK')}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition flex items-center gap-1.5 border ${
+                                  chk.estado === 'OK'
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : 'bg-white text-slate-600 border-slate-200 hover:border-emerald-300'
+                                }`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${chk.estado === 'OK' ? 'bg-white' : 'bg-emerald-500'}`} />
+                                OK
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => updateChecklistItem(chk.id, 'estado', 'Atención')}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition flex items-center gap-1.5 border ${
+                                  chk.estado === 'Atención'
+                                    ? 'bg-amber-500 text-white border-amber-500'
+                                    : 'bg-white text-slate-600 border-slate-200 hover:border-amber-300'
+                                }`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${chk.estado === 'Atención' ? 'bg-white' : 'bg-amber-500'}`} />
+                                Atención
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => updateChecklistItem(chk.id, 'estado', 'Cambiado')}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition flex items-center gap-1.5 border ${
+                                  chk.estado === 'Cambiado'
+                                    ? 'bg-[#1D64F2] text-white border-[#1D64F2]'
+                                    : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'
+                                }`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${chk.estado === 'Cambiado' ? 'bg-white' : 'bg-[#1D64F2]'}`} />
+                                Cambiado
+                              </button>
+                            </div>
+                          </div>
+
+                          <input
+                            type="text"
+                            placeholder="Añadir nota u observación del componente..."
+                            value={chk.nota || ''}
+                            onChange={(e) => updateChecklistItem(chk.id, 'nota', e.target.value)}
+                            className="w-full mt-3 px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                          />
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Añadir punto personalizado */}
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="+ Agregar nuevo punto de revisión..."
+                        value={nuevoItemChecklist}
+                        onChange={(e) => setNuevoItemChecklist(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), agregarItemChecklistPersonalizado())}
+                        className="flex-1 px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={agregarItemChecklistPersonalizado}
+                        className="px-3.5 py-2 bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold rounded-xl transition whitespace-nowrap"
+                      >
+                        + Agregar
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Servicios adicionales */}
+                  <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs">
+                    <h4 className="text-sm font-bold text-slate-900 mb-3">Servicios y Mano de Obra</h4>
+                    <div className="space-y-2 mb-3">
+                      {trabajosHoja.map((t, idx) => (
+                        <div key={idx} className="flex justify-between items-center p-3 bg-slate-50 border border-slate-200/80 rounded-xl text-xs">
+                          <div>
+                            <strong className="text-slate-800">{t.nombre}</strong>
+                            {t.descripcion && <span className="text-slate-400 block text-[11px]">{t.descripcion}</span>}
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="font-bold text-slate-900">${Number(t.precio || 0).toLocaleString()} MXN</span>
+                            <button
+                              type="button"
+                              onClick={() => setTrabajosHoja(trabajosHoja.filter((_, i) => i !== idx))}
+                              className="text-slate-400 hover:text-red-600 font-bold"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <select
+                      onChange={(e) => {
+                        agregarServicioAHoja(e.target.value);
+                        e.target.value = '';
+                      }}
+                      className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-700 outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">+ Añadir servicio adicional del catálogo...</option>
+                      {serviciosDb.map(s => (
+                        <option key={s.id} value={s.id}>{s.nombre} (${s.manoObra || s.mano_obra || s.costo} MXN)</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Refacciones */}
+                  <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs">
+                    <h4 className="text-sm font-bold text-slate-900 mb-3">Refacciones y Repuestos</h4>
+                    <div className="space-y-2 mb-3">
+                      {refaccionesHoja.map((r, idx) => (
+                        <div key={idx} className="flex justify-between items-center p-3 bg-slate-50 border border-slate-200/80 rounded-xl text-xs">
+                          <div>
+                            <strong className="text-slate-800">{r.nombre}</strong>
+                            <span className="text-slate-400 block text-[11px]">Cantidad: x{r.cantidad}</span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="font-bold text-slate-900">${(Number(r.precio_unitario || r.precio || 0) * r.cantidad).toLocaleString()} MXN</span>
+                            <button
+                              type="button"
+                              onClick={() => setRefaccionesHoja(refaccionesHoja.filter((_, i) => i !== idx))}
+                              className="text-slate-400 hover:text-red-600 font-bold"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <select
+                        id="selectRefaccionHoja"
+                        className="flex-1 px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-700 outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <option value="">+ Seleccionar refacción del inventario...</option>
+                        {productosDb.map(p => (
+                          <option key={p.idproductos} value={p.idproductos}>{p.nombre} (${p.precio_unitario} - Stock: {p.stock_actual})</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sel = document.getElementById('selectRefaccionHoja');
+                          if (sel && sel.value) {
+                            agregarRefaccionAHoja(sel.value, 1);
+                            sel.value = '';
+                          }
+                        }}
+                        className="px-3.5 py-2 bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold rounded-xl transition"
+                      >
+                        + Añadir
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Observaciones finales */}
+                  <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs">
+                    <label className="block text-xs font-bold text-slate-700 mb-2">
+                      Observaciones finales del técnico
+                    </label>
+                    <textarea
+                      rows="3"
+                      value={observacionesHoja}
+                      onChange={(e) => setObservacionesHoja(e.target.value)}
+                      placeholder="Detalles sobre pruebas de ruta, fallas encontradas o recomendaciones para el cliente..."
+                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 outline-none focus:bg-white focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Columna Derecha: Progreso (oscuro) + Estado y Total */}
+                <div className="space-y-4 lg:sticky lg:top-0">
+                  <div className="bg-[#101C3D] text-white rounded-2xl p-5 shadow-sm">
+                    <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
+                      Progreso de inspección
+                    </div>
+                    <div className="text-3xl font-extrabold text-white mt-1 tabular-nums">
+                      {itemsListosHoja} / {checklistHoja.length}
+                    </div>
+                    <div className="w-full bg-white/15 rounded-full h-1.5 overflow-hidden my-3">
+                      <div
+                        className="bg-[#1D64F2] h-1.5 rounded-full transition-all duration-300"
+                        style={{ width: `${porcentajeHoja}%` }}
+                      />
+                    </div>
+                    <div className="text-[11px] text-slate-300">
+                      {itemsListosHoja} de {checklistHoja.length} requisitos verificados
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                      Estado del mantenimiento
+                    </label>
+                    <select
+                      value={estadoHoja}
+                      onChange={(e) => setEstadoHoja(e.target.value)}
+                      className={`w-full px-3 py-2 rounded-xl text-xs font-semibold outline-none border ${
+                        estadoHoja === 'Completado'
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : estadoHoja === 'Pendiente de Aprobación'
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-[#EEF4FF] text-[#1D64F2] border-blue-200'
+                      }`}
+                    >
+                      <option value="Pendiente de Aprobación">Pendiente de Aprobación</option>
+                      <option value="En proceso">En proceso</option>
+                      <option value="Completado">Completado</option>
+                    </select>
+
+                    <div className="border-t border-slate-100 mt-4 pt-4 flex items-baseline justify-between">
+                      <span className="text-xs text-slate-500">Total actualizado</span>
+                      <span className="text-lg font-extrabold text-slate-900 tabular-nums">
+                        ${calcularTotalHoja().toLocaleString()}
+                      </span>
+                    </div>
+
+                    <div className="mt-4 space-y-2">
+                      <button
+                        type="button"
+                        disabled={guardandoHoja}
+                        onClick={() => guardarHojaTrabajo()}
+                        className="w-full py-2.5 bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold rounded-xl transition disabled:opacity-50"
+                      >
+                        {guardandoHoja ? 'Guardando...' : 'Guardar avance'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={guardandoHoja}
+                        onClick={() => guardarHojaTrabajo('Completado')}
+                        className="w-full py-2.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold rounded-xl transition disabled:opacity-50"
+                      >
+                        Completar mantenimiento
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
               </div>
+            </div>
+
+            {/* Footer Modal */}
+            <div className="px-6 py-4 bg-white border-t border-slate-100 flex items-center justify-between gap-3 shrink-0">
+              <span className="text-xs text-slate-400">
+                Vehículo: <strong className="text-slate-600">{mantActivo.vehiculo || '—'}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={cerrarHojaTrabajo}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors"
+              >
+                Volver a mantenimiento
+              </button>
             </div>
 
           </div>

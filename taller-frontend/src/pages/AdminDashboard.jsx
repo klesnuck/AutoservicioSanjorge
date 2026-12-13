@@ -173,15 +173,6 @@ function AdminDashboard() {
       return;
     }
 
-    const existingNameUser = users.find(
-      (u) => u.name?.toLowerCase() === userName.trim().toLowerCase() && u.id !== editingUserId
-    );
-    if (existingNameUser) {
-      setUserNameError('Ya existe un usuario con ese nombre.');
-      setUserError('Corrige los errores de usuario antes de continuar.');
-      return;
-    }
-
     if (editingUserId) {
       const updatedFields = {
         id: editingUserId,
