@@ -162,6 +162,10 @@ export const createCompra = (data) => request('/api/compras', {
   method: 'POST',
   body: JSON.stringify(data),
 });
+export const pagarCompra = (id, data) => request(`/api/compras/${id}/pagar`, {
+  method: 'PUT',
+  body: JSON.stringify(data),
+});
 
 // --- Mantenimiento ---
 export const fetchMantenimientos = () => request('/api/mantenimientos');

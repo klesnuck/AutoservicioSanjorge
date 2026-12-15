@@ -1,7 +1,13 @@
 import { useState, useEffect, useMemo } from 'react';
 import AdminLayout from '../layouts/AdminLayout';
 import { useToast } from '../components/Toast';
-import { fetchProductos, fetchCategoriasProducto, createProducto, updateProducto, deleteProducto } from '../utils/api';
+import {
+  fetchProductos,
+  fetchCategoriasProducto,
+  createProducto,
+  updateProducto,
+  deleteProducto,
+} from '../utils/api';
 
 const PAGE_SIZE = 50;
 
@@ -10,11 +16,23 @@ export default function Productos() {
   const [productos, setProductos] = useState([]);
   const [categoriasCatalogo, setCategoriasCatalogo] = useState([]);
   const [loading, setLoading] = useState(true);
+
   const [busqueda, setBusqueda] = useState('');
+  const [marcaFiltro, setMarcaFiltro] = useState('');
+  const [stockFiltro, setStockFiltro] = useState('todos'); // todos | con_stock | bajo_stock | sin_stock
+  const [categoriaPrincipalFiltro, setCategoriaPrincipalFiltro] = useState('Todas');
+  const [subcategoriaFiltro, setSubcategoriaFiltro] = useState('');
+  const [expandedCatCodigo, setExpandedCatCodigo] = useState(null);
   const [pagina, setPagina] = useState(1);
+
   const [nuevo, setNuevo] = useState({
     id: null,
     nombre: '',
+    numero_parte: '',
+    clave_sat: '',
+    tipo_codigo: 'barras', // 'barras' | 'plu'
+    codigo_barras: '',
+    plu: '',
     marca: '',
     categoria: '',
     precio_unitario: '',
@@ -27,8 +45,6 @@ export default function Productos() {
   });
   const [editando, setEditando] = useState(false);
   const [showModal, setShowModal] = useState(false);
-  const [categoriaFiltro, setCategoriaFiltro] = useState('Todas');
-  const [soloBajoStock, setSoloBajoStock] = useState(false);
   const [ajustarStockProducto, setAjustarStockProducto] = useState(null);
   const [nuevoStockVal, setNuevoStockVal] = useState('');
   const [isNuevaCategoria, setIsNuevaCategoria] = useState(false);
@@ -59,16 +75,75 @@ export default function Productos() {
     setIsNuevaCategoria(false);
     setIsNuevaMarca(false);
     setNuevo({
-      id: null, nombre: '', marca: '', categoria: '', precio_unitario: '', precio_venta: '',
-      stock_minimo: '', stock_actual: 0, cantidad_comprada: 0, sku: '', ubicacion_almacen: '',
+      id: null,
+      nombre: '',
+      numero_parte: '',
+      clave_sat: '',
+      tipo_codigo: 'barras',
+      codigo_barras: '',
+      plu: '',
+      marca: '',
+      categoria: '',
+      precio_unitario: '',
+      precio_venta: '',
+      stock_minimo: '',
+      stock_actual: 0,
+      cantidad_comprada: 0,
+      sku: '',
+      ubicacion_almacen: '',
     });
+  };
+
+  // Validar si el PLU ya está usado por otro producto
+  const pluEnUso = useMemo(() => {
+    if (nuevo.tipo_codigo !== 'plu') return false;
+    const clean = String(nuevo.plu || '').trim();
+    if (!clean) return false;
+    return productos.some(
+      (p) =>
+        p.plu &&
+        String(p.plu).trim() === clean &&
+        Number(p.idproductos) !== Number(nuevo.id)
+    );
+  }, [nuevo.tipo_codigo, nuevo.plu, nuevo.id, productos]);
+
+  const sugerirPluLibre = () => {
+    const usados = new Set(
+      productos.map((p) => String(p.plu || '').trim()).filter((v) => /^\d+$/.test(v))
+    );
+    const usadosNum = new Set(Array.from(usados).map((v) => Number(v)));
+    let candidato = 1;
+    while (usados.has(String(candidato)) || usadosNum.has(candidato)) {
+      candidato += 1;
+    }
+    setNuevo((prev) => ({ ...prev, tipo_codigo: 'plu', plu: String(candidato), codigo_barras: '' }));
   };
 
   const manejarEnvio = async (e) => {
     e.preventDefault();
+    if (nuevo.tipo_codigo === 'plu') {
+      const cleanPlu = String(nuevo.plu || '').trim();
+      if (!cleanPlu) {
+        toast.error('Ingresa un número PLU o usa "Sugerir PLU libre".');
+        return;
+      }
+      if (!/^\d+$/.test(cleanPlu)) {
+        toast.error('El PLU debe contener únicamente números.');
+        return;
+      }
+      if (pluEnUso) {
+        toast.error('Ese número PLU ya está asignado a otro producto. Cada PLU solo puede usarse una vez.');
+        return;
+      }
+    }
+
     try {
       const payload = {
         nombre: nuevo.nombre,
+        numero_parte: nuevo.numero_parte.trim() || null,
+        clave_sat: nuevo.clave_sat.trim() || null,
+        codigo_barras: nuevo.tipo_codigo === 'barras' ? nuevo.codigo_barras.trim() || null : null,
+        plu: nuevo.tipo_codigo === 'plu' ? String(nuevo.plu || '').trim() || null : null,
         marca: nuevo.marca,
         categoria: nuevo.categoria,
         precio_venta: Number(nuevo.precio_venta) || 0,
@@ -82,8 +157,10 @@ export default function Productos() {
 
       if (editando) {
         await updateProducto(nuevo.id, payload);
+        toast.success('Producto actualizado correctamente');
       } else {
         await createProducto(payload);
+        toast.success('Producto agregado al catálogo');
       }
       await loadProductos();
       setShowModal(false);
@@ -97,9 +174,15 @@ export default function Productos() {
   const prepararEdicion = (p) => {
     setIsNuevaCategoria(false);
     setIsNuevaMarca(false);
+    const usaPlu = Boolean(p.plu && !p.codigo_barras);
     setNuevo({
       id: p.idproductos,
       nombre: p.nombre || '',
+      numero_parte: p.numero_parte || '',
+      clave_sat: p.clave_sat || '',
+      tipo_codigo: usaPlu ? 'plu' : 'barras',
+      codigo_barras: p.codigo_barras || '',
+      plu: p.plu || '',
       marca: p.marca || '',
       categoria: p.categoria || '',
       precio_unitario: p.precio_unitario ?? '',
@@ -119,6 +202,7 @@ export default function Productos() {
     try {
       await deleteProducto(productoAEliminar);
       await loadProductos();
+      toast.success('Producto eliminado');
     } catch (err) {
       toast.error(err.message, 'Error al eliminar');
     } finally {
@@ -128,54 +212,152 @@ export default function Productos() {
 
   const handleAjustarStock = (p) => {
     setAjustarStockProducto(p);
-    setNuevoStockVal(p.stock_actual);
+    setNuevoStockVal(p.stock_actual ?? 0);
   };
 
   const confirmarAjusteStock = async (e) => {
     e.preventDefault();
     if (nuevoStockVal !== null && !isNaN(nuevoStockVal) && String(nuevoStockVal).trim() !== '') {
       try {
-        await updateProducto(ajustarStockProducto.idproductos || ajustarStockProducto.idProductos || ajustarStockProducto.id, { ...ajustarStockProducto, stock_actual: Number(nuevoStockVal) });
+        await updateProducto(
+          ajustarStockProducto.idproductos || ajustarStockProducto.idProductos || ajustarStockProducto.id,
+          { ...ajustarStockProducto, stock_actual: Number(nuevoStockVal) }
+        );
         await loadProductos();
         toast.success('Stock actualizado exitosamente');
         setAjustarStockProducto(null);
       } catch (err) {
-        toast.error(err.message, 'Error al ajustar el  stock');
+        toast.error(err.message, 'Error al ajustar el stock');
       }
     }
   };
 
-  // Stats calculadas desde datos reales
-  const totalStock = useMemo(() => productos.reduce((acc, p) => acc + Number(p.stock_actual || 0), 0), [productos]);
-  const totalValue = useMemo(() => productos.reduce((acc, p) => acc + (Number(p.stock_actual || 0) * Number(p.precio_venta || 0)), 0), [productos]);
-  const lowStockCount = useMemo(() => productos.filter(p => Number(p.stock_actual || 0) < Number(p.stock_minimo || 0)).length, [productos]);
+  // Stats generales
+  const totalStock = useMemo(
+    () => productos.reduce((acc, p) => acc + Number(p.stock_actual || 0), 0),
+    [productos]
+  );
+  const totalValue = useMemo(
+    () =>
+      productos.reduce(
+        (acc, p) => acc + Number(p.stock_actual || 0) * Number(p.precio_venta || 0),
+        0
+      ),
+    [productos]
+  );
+  const lowStockCount = useMemo(
+    () =>
+      productos.filter(
+        (p) => Number(p.stock_minimo || 0) > 0 && Number(p.stock_actual || 0) < Number(p.stock_minimo || 0)
+      ).length,
+    [productos]
+  );
 
-  // Categorías (catálogo de BD + productos) y Marcas únicas
+  // Listas de categorías y marcas para selects
   const categoriasUnicas = useMemo(() => {
     const set = new Set([
-      ...categoriasCatalogo.map(c => c.nombre).filter(Boolean),
-      ...productos.map(p => p.categoria).filter(Boolean),
+      ...categoriasCatalogo.map((c) => c.nombre).filter(Boolean),
+      ...productos.map((p) => p.categoria).filter(Boolean),
     ]);
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
   }, [categoriasCatalogo, productos]);
 
   const marcasUnicas = useMemo(() => {
-    return [...new Set(productos.map(p => p.marca).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+    return [...new Set(productos.map((p) => p.marca).filter(Boolean))].sort((a, b) =>
+      a.localeCompare(b, 'es')
+    );
   }, [productos]);
+
+  // Árbol jerárquico: Categorías principales (nivel 2) -> Subcategorías (nivel 3+)
+  const arbolCategorias = useMemo(() => {
+    const countByName = new Map();
+    productos.forEach((p) => {
+      if (p.categoria) {
+        countByName.set(p.categoria, (countByName.get(p.categoria) || 0) + 1);
+      }
+    });
+
+    const principales = categoriasCatalogo.filter((c) => Number(c.nivel) === 2);
+    const subcategorias = categoriasCatalogo.filter((c) => Number(c.nivel) >= 3);
+
+    return principales
+      .map((parent) => {
+        const subs = subcategorias
+          .filter(
+            (s) =>
+              s.codigo_padre === parent.codigo ||
+              (s.codigo && s.codigo.startsWith(`${parent.codigo}.`))
+          )
+          .map((s) => ({
+            ...s,
+            count: countByName.get(s.nombre) || 0,
+          }))
+          .filter((s) => s.count > 0)
+          .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+
+        const ownCount = countByName.get(parent.nombre) || 0;
+        const allowedNames = new Set([parent.nombre, ...subs.map((s) => s.nombre)]);
+        let totalCount = ownCount;
+        subs.forEach((s) => {
+          if (s.nombre !== parent.nombre) totalCount += s.count;
+        });
+
+        return {
+          ...parent,
+          subcategorias: subs,
+          allowedNames,
+          totalCount,
+        };
+      })
+      .filter((c) => c.totalCount > 0)
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  }, [categoriasCatalogo, productos]);
+
+  const activeParentCategory = useMemo(
+    () => arbolCategorias.find((c) => c.codigo === categoriaPrincipalFiltro) || null,
+    [arbolCategorias, categoriaPrincipalFiltro]
+  );
 
   const productosFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
     return productos
-      .filter(p => categoriaFiltro === 'Todas' || p.categoria === categoriaFiltro)
-      .filter(p => !soloBajoStock || Number(p.stock_actual || 0) < Number(p.stock_minimo || 0))
-      .filter(p =>
-        !q ||
-        (p.nombre || '').toLowerCase().includes(q) ||
-        (p.sku || '').toLowerCase().includes(q) ||
-        (p.marca || '').toLowerCase().includes(q) ||
-        (p.ubicacion_almacen || '').toLowerCase().includes(q)
+      .filter((p) => {
+        if (subcategoriaFiltro) return p.categoria === subcategoriaFiltro;
+        if (categoriaPrincipalFiltro !== 'Todas' && activeParentCategory) {
+          return activeParentCategory.allowedNames.has(p.categoria);
+        }
+        return true;
+      })
+      .filter((p) => !marcaFiltro || p.marca === marcaFiltro)
+      .filter((p) => {
+        const stock = Number(p.stock_actual || 0);
+        const min = Number(p.stock_minimo || 0);
+        if (stockFiltro === 'con_stock') return stock > 0;
+        if (stockFiltro === 'bajo_stock') return min > 0 && stock < min;
+        if (stockFiltro === 'sin_stock') return stock <= 0;
+        return true;
+      })
+      .filter(
+        (p) =>
+          !q ||
+          (p.nombre || '').toLowerCase().includes(q) ||
+          (p.sku || '').toLowerCase().includes(q) ||
+          (p.numero_parte || '').toLowerCase().includes(q) ||
+          (p.clave_sat || '').toLowerCase().includes(q) ||
+          (p.codigo_barras || '').toLowerCase().includes(q) ||
+          (p.plu || '').toLowerCase().includes(q) ||
+          (p.marca || '').toLowerCase().includes(q) ||
+          (p.ubicacion_almacen || '').toLowerCase().includes(q)
       );
-  }, [productos, categoriaFiltro, soloBajoStock, busqueda]);
+  }, [
+    productos,
+    categoriaPrincipalFiltro,
+    subcategoriaFiltro,
+    activeParentCategory,
+    marcaFiltro,
+    stockFiltro,
+    busqueda,
+  ]);
 
   const totalPaginas = Math.max(1, Math.ceil(productosFiltrados.length / PAGE_SIZE));
   const paginaSegura = Math.min(pagina, totalPaginas);
@@ -184,334 +366,904 @@ export default function Productos() {
     return productosFiltrados.slice(start, start + PAGE_SIZE);
   }, [productosFiltrados, paginaSegura]);
 
+  // Exportar vista actual a CSV
+  const exportarCSV = () => {
+    const headers = [
+      'SKU',
+      'Nombre',
+      'Numero de Parte',
+      'Clave SAT',
+      'Codigo de Barras',
+      'PLU',
+      'Marca',
+      'Categoria',
+      'Precio Compra',
+      'Precio Venta',
+      'Stock Actual',
+      'Stock Minimo',
+      'Cantidad Comprada',
+      'Almacen',
+    ];
+    const rows = productosFiltrados.map((p) => [
+      p.sku || '',
+      `"${String(p.nombre || '').replace(/"/g, '""')}"`,
+      `"${String(p.numero_parte || '').replace(/"/g, '""')}"`,
+      `"${String(p.clave_sat || '').replace(/"/g, '""')}"`,
+      `"${String(p.codigo_barras || '').replace(/"/g, '""')}"`,
+      `"${String(p.plu || '').replace(/"/g, '""')}"`,
+      `"${String(p.marca || '').replace(/"/g, '""')}"`,
+      `"${String(p.categoria || '').replace(/"/g, '""')}"`,
+      p.precio_unitario ?? 0,
+      p.precio_venta ?? 0,
+      p.stock_actual ?? 0,
+      p.stock_minimo ?? 0,
+      p.cantidad_comprada ?? 0,
+      `"${String(p.ubicacion_almacen || '').replace(/"/g, '""')}"`,
+    ]);
+    const csvContent =
+      '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `catalogo_productos_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <AdminLayout activeTab="productos">
-      <div className="p-4 md:p-8 max-w-7xl mx-auto">
-        {/* Header */}
-        <div className="flex justify-between items-center mb-8">
-          <div>
-            <h2 className="text-3xl font-bold text-gray-900 mb-1">Gestión de Productos</h2>
-            <p className="text-gray-500 text-sm">Administra el inventario y control de stock</p>
+      <div className="flex flex-col lg:flex-row gap-5 items-start">
+        {/* Submenú lateral formal de Categorías y Subcategorías */}
+        <aside className="w-full lg:w-60 shrink-0 bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3.5 lg:sticky lg:top-2">
+          <div className="px-2.5 pt-1 pb-2.5 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+            Categorías
           </div>
-          <button
-            type="button"
-            onClick={() => { resetForm(); setEditando(false); setShowModal(true); }}
-            className="bg-blue-600 text-white px-5 py-2.5 rounded-lg font-medium hover:bg-blue-700 transition"
-          >
-            + Agregar producto
-          </button>
-        </div>
 
-        {/* Stat Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-          <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex flex-col justify-center">
-            <span className="text-3xl font-medium text-blue-600">{productos.length}</span>
-            <span className="text-xs text-gray-500 mt-1">Productos en catálogo</span>
-          </div>
-          <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex flex-col justify-center">
-            <span className="text-3xl font-medium text-blue-600">{totalStock}</span>
-            <span className="text-xs text-gray-500 mt-1">Unidades en stock</span>
-          </div>
-          <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex flex-col justify-center">
-            <div className="flex items-center gap-2">
-              <span className={`text-3xl font-medium ${lowStockCount > 0 ? 'text-orange-600' : 'text-gray-900'}`}>{lowStockCount}</span>
-              {lowStockCount > 0 && <span className="text-orange-500 text-sm font-bold">⚠️</span>}
-            </div>
-            <span className="text-xs text-gray-500 mt-1">Productos con bajo stock</span>
-          </div>
-          <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex flex-col justify-center">
-            <span className="text-3xl font-medium text-blue-600">${totalValue.toLocaleString()}</span>
-            <span className="text-xs text-gray-500 mt-1">Valor del inventario</span>
-          </div>
-        </div>
-
-        {/* Filtros: Buscador, Categorías y Bajo stock */}
-        <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between bg-white p-3 rounded-xl border border-gray-200 shadow-sm mb-6">
-          <div className="flex flex-col sm:flex-row gap-3 flex-1">
-            <input
-              type="text"
-              value={busqueda}
-              onChange={(e) => { setBusqueda(e.target.value); setPagina(1); }}
-              placeholder="Buscar por nombre, SKU, marca o almacén..."
-              className="flex-1 px-3.5 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-            />
-            <select
-              value={categoriaFiltro}
-              onChange={(e) => { setCategoriaFiltro(e.target.value); setPagina(1); }}
-              className="px-3.5 py-2 border border-gray-200 rounded-lg text-sm bg-white text-gray-700 font-medium focus:ring-2 focus:ring-blue-500 outline-none sm:max-w-xs"
+          <div className="space-y-0.5 max-h-[calc(100vh-200px)] overflow-y-auto pr-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setCategoriaPrincipalFiltro('Todas');
+                setSubcategoriaFiltro('');
+                setExpandedCatCodigo(null);
+                setPagina(1);
+              }}
+              className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer ${
+                categoriaPrincipalFiltro === 'Todas' && !subcategoriaFiltro
+                  ? 'bg-[#F0F5FF] text-[#1D64F2] font-semibold'
+                  : 'text-slate-600 hover:bg-slate-50 hover:text-[#101C3D] font-medium'
+              }`}
             >
-              <option value="Todas">Todas las categorías ({categoriasUnicas.length})</option>
-              {categoriasUnicas.map(cat => (
-                <option key={cat} value={cat}>{cat}</option>
-              ))}
-            </select>
-          </div>
-          <label className="flex items-center gap-2 px-2 text-sm text-gray-600 cursor-pointer whitespace-nowrap">
-            <input type="checkbox" className="rounded" checked={soloBajoStock} onChange={(e) => { setSoloBajoStock(e.target.checked); setPagina(1); }} />
-            Solo mostrar bajo stock
-          </label>
-        </div>
-
-        {/* Product Cards */}
-        {loading ? (
-          <div className="text-center text-gray-500 py-12">Cargando productos...</div>
-        ) : productosFiltrados.length === 0 ? (
-          <div className="text-center text-gray-400 py-12">No hay productos que coincidan con los filtros.</div>
-        ) : (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between text-xs text-gray-500 px-1">
-              <span>
-                Mostrando {(paginaSegura - 1) * PAGE_SIZE + 1}–{Math.min(paginaSegura * PAGE_SIZE, productosFiltrados.length)} de {productosFiltrados.length.toLocaleString()} productos
+              <span className="truncate">Todos los productos</span>
+              <span className="text-[11px] text-slate-400 ml-2 shrink-0">
+                {productos.length.toLocaleString()}
               </span>
-              {totalPaginas > 1 && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={paginaSegura <= 1}
-                    onClick={() => setPagina(p => Math.max(1, p - 1))}
-                    className="px-3 py-1 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 font-semibold"
-                  >
-                    Anterior
-                  </button>
-                  <span className="font-semibold text-gray-700">Página {paginaSegura} / {totalPaginas}</span>
-                  <button
-                    type="button"
-                    disabled={paginaSegura >= totalPaginas}
-                    onClick={() => setPagina(p => Math.min(totalPaginas, p + 1))}
-                    className="px-3 py-1 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 font-semibold"
-                  >
-                    Siguiente
-                  </button>
-                </div>
-              )}
-            </div>
-            {productosPaginados.map(p => {
-              const stockActual = Number(p.stock_actual || 0);
-              const stockMinimo = Number(p.stock_minimo || 0);
-              const stockRatio = stockMinimo > 0 ? (stockActual / stockMinimo) * 100 : 100;
-              const barWidth = Math.min(stockRatio, 100);
-              const barColor = stockRatio < 100 ? 'bg-red-500' : 'bg-green-500';
+            </button>
+
+            {arbolCategorias.map((cat) => {
+              const isExpanded = expandedCatCodigo === cat.codigo;
+              const isActiveParent =
+                categoriaPrincipalFiltro === cat.codigo && !subcategoriaFiltro;
+              const hasSubs = cat.subcategorias.length > 0;
 
               return (
-                <div key={p.idproductos} className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 relative">
-                  {/* Acciones */}
-                  <div className="absolute right-6 top-6 flex gap-1">
-                    <button onClick={() => prepararEdicion(p)} className="text-gray-400 hover:text-gray-600 w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100">
-                      <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" />
-                      </svg>
-                    </button>
-                    <button onClick={() => setProductoAEliminar(p.idproductos)} className="text-red-400 hover:text-red-600 w-8 h-8 flex items-center justify-center rounded-lg hover:bg-red-50">
-                      <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                      </svg>
-                    </button>
-                  </div>
+                <div key={cat.codigo}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        isExpanded &&
+                        categoriaPrincipalFiltro === cat.codigo &&
+                        !subcategoriaFiltro
+                      ) {
+                        setExpandedCatCodigo(null);
+                      } else {
+                        setExpandedCatCodigo(cat.codigo);
+                      }
+                      setCategoriaPrincipalFiltro(cat.codigo);
+                      setSubcategoriaFiltro('');
+                      setPagina(1);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer ${
+                      isActiveParent
+                        ? 'bg-[#F0F5FF] text-[#1D64F2] font-semibold'
+                        : categoriaPrincipalFiltro === cat.codigo
+                        ? 'text-[#1D64F2] font-semibold hover:bg-[#F0F5FF]/60'
+                        : 'text-slate-600 hover:bg-slate-50 hover:text-[#101C3D] font-medium'
+                    }`}
+                  >
+                    <span className="truncate text-left">{cat.nombre}</span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[10px] text-slate-400">{cat.totalCount}</span>
+                      {hasSubs && (
+                        <svg
+                          className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                            isExpanded ? 'rotate-180 text-[#1D64F2]' : ''
+                          }`}
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={2}
+                        >
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                        </svg>
+                      )}
+                    </span>
+                  </button>
 
-                  <div className="flex items-center gap-4 mb-6">
-                    <div className="w-12 h-12 bg-blue-50 text-blue-600 rounded-lg flex items-center justify-center text-xl">📦</div>
-                    <div>
-                      <h3 className="text-lg font-bold text-gray-900">{p.nombre}</h3>
-                      <div className="flex items-center gap-3 mt-1">
-                        {p.marca && <span className="px-2 py-0.5 bg-gray-100 text-gray-600 rounded text-xs font-semibold">{p.marca}</span>}
-                        {p.categoria && <span className="px-2 py-0.5 bg-blue-50 text-blue-700 rounded text-xs font-semibold">{p.categoria}</span>}
-                        {p.sku && <span className="text-xs text-gray-500">SKU: {p.sku}</span>}
-                      </div>
+                  {isExpanded && hasSubs && (
+                    <div className="ml-3 pl-2.5 border-l border-slate-200 mt-1 mb-1.5 space-y-0.5">
+                      {cat.subcategorias.map((sub) => {
+                        const isActiveSub = subcategoriaFiltro === sub.nombre;
+                        return (
+                          <button
+                            key={sub.codigo}
+                            type="button"
+                            onClick={() => {
+                              setCategoriaPrincipalFiltro(cat.codigo);
+                              setSubcategoriaFiltro(sub.nombre);
+                              setPagina(1);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11px] transition-colors cursor-pointer ${
+                              isActiveSub
+                                ? 'bg-[#F0F5FF] text-[#1D64F2] font-semibold'
+                                : 'text-slate-500 hover:bg-slate-50 hover:text-[#101C3D]'
+                            }`}
+                          >
+                            <span className="truncate text-left">{sub.nombre}</span>
+                            <span className="text-[10px] text-slate-400 shrink-0">{sub.count}</span>
+                          </button>
+                        );
+                      })}
                     </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">
-                    <div>
-                      <div className="text-[11px] text-gray-500 mb-1 font-medium">Stock actual</div>
-                      <div className="text-2xl font-medium text-gray-900 leading-none">{stockActual}</div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] text-gray-500 mb-1 font-medium">Stock mínimo</div>
-                      <div className="text-sm text-gray-900 mt-1">{stockMinimo}</div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] text-gray-500 mb-1 font-medium">Cant. comprada</div>
-                      <div className="text-sm text-gray-900 mt-1">{Number(p.cantidad_comprada || 0)}</div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] text-gray-500 mb-1 font-medium">Precio compra</div>
-                      <div className="text-sm text-gray-800 font-semibold mt-1">${Number(p.precio_unitario || 0).toLocaleString()}</div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] text-gray-500 mb-1 font-medium">Precio venta</div>
-                      <div className="text-sm text-blue-600 font-bold mt-1">${Number(p.precio_venta || 0).toLocaleString()}</div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] text-gray-500 mb-1 font-medium">Ubicación</div>
-                      <div className="text-sm text-gray-900 mt-1">{p.ubicacion_almacen || '—'}</div>
-                    </div>
-                  </div>
-
-                  <div className="mb-6 mx-1">
-                    <div className="flex justify-between text-[11px] text-gray-500 mb-2 font-medium">
-                      <span>Nivel de stock</span>
-                      <span>{Math.round(stockRatio)}%</span>
-                    </div>
-                    <div className="w-full bg-gray-100 h-1.5 rounded-full overflow-hidden">
-                      <div className={`h-full ${barColor}`} style={{ width: `${barWidth}%` }}></div>
-                    </div>
-                  </div>
-
-                  <div className="pt-4 border-t border-gray-100 flex flex-col md:flex-row justify-between items-center gap-4 text-sm mt-2">
-                    <div className="text-gray-500 w-full md:w-auto">
-                      Valor en inventario: <strong className="text-gray-900 ml-1">${(stockActual * Number(p.precio_venta || 0)).toLocaleString()}</strong>
-                    </div>
-                    <div className="flex w-full md:w-auto justify-end">
-                      <button
-                        onClick={() => handleAjustarStock(p)}
-                        className="bg-[#1a56db] text-white px-5 py-2 rounded-lg font-bold text-sm hover:bg-blue-800 transition shadow-sm w-full md:w-auto text-center"
-                      >
-                        Ajustar stock
-                      </button>
-                    </div>
-                  </div>
+                  )}
                 </div>
               );
             })}
           </div>
-        )}
+        </aside>
+
+        {/* Contenido principal formal */}
+        <div className="flex-1 min-w-0 w-full space-y-5">
+          {/* Header */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+              <h1 className="text-2xl font-bold text-[#101C3D] tracking-tight">Productos</h1>
+              <p className="text-sm text-slate-500 mt-0.5">
+                Catálogo de refacciones, precios e inventario del taller.
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={exportarCSV}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-[#101C3D] shadow-xs transition-colors cursor-pointer"
+              >
+                <svg
+                  className="w-4 h-4 text-slate-500"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4"
+                  />
+                </svg>
+                <span>Exportar CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  resetForm();
+                  setEditando(false);
+                  setShowModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 bg-[#1D64F2] hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+              >
+                <span>+</span>
+                <span>Nuevo producto</span>
+              </button>
+            </div>
+          </div>
+
+          {/* KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3.5 shadow-xs">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Productos
+              </div>
+              <div className="text-xl font-bold text-[#101C3D] mt-1">
+                {productos.length.toLocaleString()}
+              </div>
+            </div>
+            <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3.5 shadow-xs">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Unidades en stock
+              </div>
+              <div className="text-xl font-bold text-[#1D64F2] mt-1">
+                {totalStock.toLocaleString()}
+              </div>
+            </div>
+            <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3.5 shadow-xs">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Bajo stock
+              </div>
+              <div
+                className={`text-xl font-bold mt-1 ${
+                  lowStockCount > 0 ? 'text-amber-600' : 'text-[#101C3D]'
+                }`}
+              >
+                {lowStockCount.toLocaleString()}
+              </div>
+            </div>
+            <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3.5 shadow-xs">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Valor inventario
+              </div>
+              <div className="text-xl font-bold text-[#101C3D] mt-1">
+                ${Math.round(totalValue).toLocaleString()}
+              </div>
+            </div>
+          </div>
+
+          {/* Barra formal de búsqueda y filtros */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 shadow-xs flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+            <div className="flex flex-col sm:flex-row gap-2.5 flex-1">
+              <div className="flex items-center gap-2 flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white focus-within:ring-2 focus-within:ring-[#1D64F2]/20 focus-within:border-[#1D64F2]">
+                <svg
+                  className="w-4 h-4 text-slate-400 shrink-0"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z"
+                  />
+                </svg>
+                <input
+                  type="text"
+                  value={busqueda}
+                  onChange={(e) => {
+                    setBusqueda(e.target.value);
+                    setPagina(1);
+                  }}
+                  placeholder="Buscar por SKU, nombre, núm. parte, SAT, barras o PLU..."
+                  className="w-full text-xs text-slate-700 placeholder-slate-400 outline-none bg-transparent"
+                />
+                {busqueda && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBusqueda('');
+                      setPagina(1);
+                    }}
+                    className="text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              <select
+                value={marcaFiltro}
+                onChange={(e) => {
+                  setMarcaFiltro(e.target.value);
+                  setPagina(1);
+                }}
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-700 outline-none focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] sm:max-w-[180px]"
+              >
+                <option value="">Todas las marcas</option>
+                {marcasUnicas.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={stockFiltro}
+                onChange={(e) => {
+                  setStockFiltro(e.target.value);
+                  setPagina(1);
+                }}
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-700 outline-none focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2]"
+              >
+                <option value="todos">Todo el stock</option>
+                <option value="con_stock">Con existencias</option>
+                <option value="bajo_stock">Bajo stock</option>
+                <option value="sin_stock">Sin stock (0)</option>
+              </select>
+            </div>
+
+            <div className="flex items-center justify-between md:justify-end gap-3 px-1">
+              {(activeParentCategory || subcategoriaFiltro) && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F0F5FF] text-[#1D64F2] text-[11px] font-semibold">
+                  <span className="truncate max-w-[160px]">
+                    {subcategoriaFiltro || activeParentCategory?.nombre}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategoriaPrincipalFiltro('Todas');
+                      setSubcategoriaFiltro('');
+                      setExpandedCatCodigo(null);
+                      setPagina(1);
+                    }}
+                    className="hover:text-blue-900 cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </span>
+              )}
+              <span className="text-xs font-medium text-slate-400 whitespace-nowrap">
+                {productosFiltrados.length.toLocaleString()} productos
+              </span>
+            </div>
+          </div>
+
+          {/* Tabla formal de catálogo */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-[#F8FAFC] border-b border-slate-200/80 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    <th className="px-4 py-3.5">SKU</th>
+                    <th className="px-4 py-3.5">NOMBRE</th>
+                    <th className="px-4 py-3.5">MARCA</th>
+                    <th className="px-4 py-3.5">ALMACÉN</th>
+                    <th className="px-4 py-3.5 text-right">COMPRA / VENTA</th>
+                    <th className="px-4 py-3.5 text-center">STOCK</th>
+                    <th className="px-4 py-3.5 text-right">ACCIONES</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-12 text-center text-slate-400">
+                        Cargando catálogo de productos...
+                      </td>
+                    </tr>
+                  ) : productosPaginados.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-12 text-center text-slate-400">
+                        No se encontraron productos con los filtros seleccionados.
+                      </td>
+                    </tr>
+                  ) : (
+                    productosPaginados.map((p) => {
+                      const stockActual = Number(p.stock_actual || 0);
+                      const stockMinimo = Number(p.stock_minimo || 0);
+                      const cantComprada = Number(p.cantidad_comprada || 0);
+                      const isLow = stockMinimo > 0 && stockActual < stockMinimo;
+
+                      return (
+                        <tr
+                          key={p.idproductos}
+                          className="hover:bg-slate-50/70 transition-colors"
+                        >
+                          <td className="px-4 py-3.5 whitespace-nowrap">
+                            <div className="font-mono text-[11px] font-semibold text-[#1D64F2]">
+                              {p.sku || '—'}
+                            </div>
+                            {p.numero_parte && (
+                              <div className="text-[10px] text-slate-500 mt-0.5">
+                                P/N: {p.numero_parte}
+                              </div>
+                            )}
+                            {p.plu ? (
+                              <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] font-semibold">
+                                PLU: {p.plu}
+                              </span>
+                            ) : p.codigo_barras ? (
+                              <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                                CB: {p.codigo_barras}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="px-4 py-3.5 max-w-xs">
+                            <div className="font-semibold text-[#101C3D] truncate" title={p.nombre}>
+                              {p.nombre}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-400 mt-0.5">
+                              {p.categoria && <span className="truncate">{p.categoria}</span>}
+                              {p.clave_sat && (
+                                <span className="text-[10px] text-slate-400">
+                                  · SAT: {p.clave_sat}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 text-slate-600 font-medium uppercase text-[11px] whitespace-nowrap">
+                            {p.marca || '—'}
+                          </td>
+                          <td className="px-4 py-3.5 text-slate-500 whitespace-nowrap">
+                            {p.ubicacion_almacen || '—'}
+                          </td>
+                          <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                            <div className="font-bold text-[#101C3D]">
+                              ${Number(p.precio_venta || 0).toLocaleString()} MXN
+                            </div>
+                            <div className="text-[10px] text-slate-400 mt-0.5">
+                              Compra: ${Number(p.precio_unitario || 0).toLocaleString()}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 text-center whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                                stockActual <= 0
+                                  ? 'bg-slate-100 text-slate-500'
+                                  : isLow
+                                  ? 'bg-amber-50 text-amber-700'
+                                  : 'bg-emerald-50 text-emerald-700'
+                              }`}
+                            >
+                              {stockActual}
+                            </span>
+                            <div className="text-[10px] text-slate-400 mt-0.5">
+                              Mín: {stockMinimo} · Comp: {cantComprada}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleAjustarStock(p)}
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-[#F0F5FF] hover:border-[#BFDBFE] hover:text-[#1D64F2] text-[11px] font-semibold text-slate-600 transition-colors cursor-pointer"
+                              >
+                                Stock
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => prepararEdicion(p)}
+                                className="px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-500 hover:text-[#1D64F2] hover:bg-slate-100 transition-colors cursor-pointer"
+                              >
+                                Editar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setProductoAEliminar(p.idproductos)}
+                                className="px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                              >
+                                Quitar
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Footer de paginación */}
+            {productosFiltrados.length > 0 && (
+              <div className="px-4 py-3 border-t border-slate-100 bg-[#F8FAFC]/60 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+                <span>
+                  Mostrando {(paginaSegura - 1) * PAGE_SIZE + 1}–
+                  {Math.min(paginaSegura * PAGE_SIZE, productosFiltrados.length)} de{' '}
+                  {productosFiltrados.length.toLocaleString()} productos
+                </span>
+                {totalPaginas > 1 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={paginaSegura <= 1}
+                      onClick={() => setPagina((prev) => Math.max(1, prev - 1))}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold text-slate-700 cursor-pointer"
+                    >
+                      Anterior
+                    </button>
+                    <span className="font-semibold text-[#101C3D]">
+                      Página {paginaSegura} de {totalPaginas}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={paginaSegura >= totalPaginas}
+                      onClick={() => setPagina((prev) => Math.min(totalPaginas, prev + 1))}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold text-slate-700 cursor-pointer"
+                    >
+                      Siguiente
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
+      {/* Modal: Agregar / Editar Producto */}
       {showModal && (
-        <div className="fixed inset-0 bg-black/40 z-[100] flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden flex flex-col">
-
-            {/* Header */}
-            <div className="flex justify-between items-center p-6 border-b border-gray-100 shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-blue-50 text-blue-600 rounded-lg flex items-center justify-center">
-                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M21 7.5l-9-5.25L3 7.5m18 0l-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9" />
-                  </svg>
-                </div>
-                <h2 className="text-xl font-bold text-gray-900">{editando ? 'Editar producto' : 'Agregar nuevo producto'}</h2>
-              </div>
-              <button type="button" onClick={() => { setShowModal(false); resetForm(); setEditando(false); }} className="text-gray-400 hover:text-gray-600 hover:bg-gray-50 p-1.5 rounded-lg transition-colors">
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                </svg>
+        <div className="fixed inset-0 bg-black/45 z-[100] flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden flex flex-col my-8">
+            <div className="flex justify-between items-center px-6 py-4 border-b border-slate-100 shrink-0">
+              <h2 className="text-lg font-bold text-[#101C3D]">
+                {editando ? 'Editar producto' : 'Nuevo producto'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowModal(false);
+                  resetForm();
+                  setEditando(false);
+                }}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
+              >
+                ✕
               </button>
             </div>
 
-            {/* Form Body */}
-            <div className="p-6">
-              <form id="productForm" onSubmit={manejarEnvio} className="space-y-5">
+            <div className="p-6 overflow-y-auto max-h-[75vh]">
+              <form id="productForm" onSubmit={manejarEnvio} className="space-y-4">
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">Nombre del producto <span className="text-red-500">*</span></label>
-                  <input type="text" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" required
-                    value={nuevo.nombre} onChange={e => setNuevo({ ...nuevo, nombre: e.target.value })} placeholder="Aceite sintético 5W-30" />
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nombre del producto <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={nuevo.nombre}
+                    onChange={(e) => setNuevo({ ...nuevo, nombre: e.target.value })}
+                    placeholder="Aceite sintético 5W-30"
+                    className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                  />
                 </div>
 
-                <div className="grid grid-cols-2 gap-5">
+                {/* Número de parte y Número del SAT */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-1.5">Categoría <span className="text-red-500">*</span></label>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Número de parte {!editando && <span className="text-red-500">*</span>}
+                    </label>
+                    <input
+                      type="text"
+                      required={!editando}
+                      value={nuevo.numero_parte}
+                      onChange={(e) => setNuevo({ ...nuevo, numero_parte: e.target.value })}
+                      placeholder="Ej. PTVW073 / RA-0440"
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Número del SAT {!editando && <span className="text-red-500">*</span>}
+                    </label>
+                    <input
+                      type="text"
+                      required={!editando}
+                      value={nuevo.clave_sat}
+                      onChange={(e) => setNuevo({ ...nuevo, clave_sat: e.target.value })}
+                      placeholder="Ej. 25171500"
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Código de barras o PLU único */}
+                <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-[#101C3D]">
+                      Identificación del producto
+                    </label>
+                    <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setNuevo((prev) => ({ ...prev, tipo_codigo: 'barras', plu: '' }))
+                        }
+                        className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          nuevo.tipo_codigo === 'barras'
+                            ? 'bg-[#1D64F2] text-white'
+                            : 'text-slate-600 hover:text-[#101C3D]'
+                        }`}
+                      >
+                        Código de barras
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setNuevo((prev) => ({
+                            ...prev,
+                            tipo_codigo: 'plu',
+                            codigo_barras: '',
+                          }))
+                        }
+                        className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          nuevo.tipo_codigo === 'plu'
+                            ? 'bg-[#1D64F2] text-white'
+                            : 'text-slate-600 hover:text-[#101C3D]'
+                        }`}
+                      >
+                        Sin código de barras (PLU)
+                      </button>
+                    </div>
+                  </div>
+
+                  {nuevo.tipo_codigo === 'barras' ? (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Código de barras (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={nuevo.codigo_barras}
+                        onChange={(e) => setNuevo({ ...nuevo, codigo_barras: e.target.value })}
+                        placeholder="Escanea o escribe el código de barras (ej. 7501234567890)"
+                        className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm bg-white focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none font-mono"
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          Número PLU (único por producto) <span className="text-red-500">*</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={sugerirPluLibre}
+                          className="text-[11px] font-semibold text-[#1D64F2] hover:underline cursor-pointer"
+                        >
+                          Sugerir PLU libre
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        value={nuevo.plu}
+                        onChange={(e) => {
+                          const onlyDigits = e.target.value.replace(/\D/g, '');
+                          setNuevo({ ...nuevo, plu: onlyDigits });
+                        }}
+                        placeholder="Ej. 1001"
+                        className={`w-full px-3.5 py-2 border rounded-xl text-sm bg-white outline-none font-mono ${
+                          pluEnUso
+                            ? 'border-red-400 focus:ring-2 focus:ring-red-200'
+                            : 'border-slate-200 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2]'
+                        }`}
+                      />
+                      {pluEnUso ? (
+                        <p className="text-[11px] text-red-600 font-medium mt-1">
+                          Este número PLU ya está en uso en otro producto. Cada PLU solo puede usarse una vez.
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-slate-400 mt-1">
+                          Solo números. Este PLU quedará reservado exclusivamente para este producto.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Categoría <span className="text-red-500">*</span>
+                    </label>
                     {isNuevaCategoria ? (
                       <div className="flex gap-2">
-                        <input type="text" autoFocus className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" required
-                          value={nuevo.categoria} onChange={e => setNuevo({ ...nuevo, categoria: e.target.value })} placeholder="Ej: Lubricantes..." />
-                        <button type="button" onClick={() => { setIsNuevaCategoria(false); setNuevo({ ...nuevo, categoria: '' }); }} className="px-3 border border-gray-300 rounded-lg bg-gray-50 text-gray-500 hover:bg-gray-100 font-bold" title="Seleccionar de la lista">✕</button>
+                        <input
+                          type="text"
+                          autoFocus
+                          required
+                          value={nuevo.categoria}
+                          onChange={(e) => setNuevo({ ...nuevo, categoria: e.target.value })}
+                          placeholder="Ej: Lubricantes..."
+                          className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsNuevaCategoria(false);
+                            setNuevo({ ...nuevo, categoria: '' });
+                          }}
+                          className="px-3 border border-slate-200 rounded-xl bg-slate-50 text-slate-500 hover:bg-slate-100 font-bold cursor-pointer"
+                        >
+                          ✕
+                        </button>
                       </div>
                     ) : (
-                      <select required className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white font-medium"
-                        value={nuevo.categoria} onChange={e => {
+                      <select
+                        required
+                        value={nuevo.categoria}
+                        onChange={(e) => {
                           if (e.target.value === 'NUEVA_CATEGORIA') {
                             setIsNuevaCategoria(true);
                             setNuevo({ ...nuevo, categoria: '' });
                           } else {
                             setNuevo({ ...nuevo, categoria: e.target.value });
                           }
-                        }}>
-                        <option value="" disabled>Seleccione una...</option>
-                        {categoriasUnicas.map(c => <option key={c} value={c}>{c}</option>)}
-                        <option value="NUEVA_CATEGORIA" className="font-bold text-blue-600">+ Agregar nueva categoría</option>
+                        }}
+                        className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white outline-none"
+                      >
+                        <option value="" disabled>
+                          Seleccione una...
+                        </option>
+                        {categoriasUnicas.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                        <option value="NUEVA_CATEGORIA">+ Agregar nueva categoría</option>
                       </select>
                     )}
                   </div>
+
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-1.5">Marca</label>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Marca</label>
                     {isNuevaMarca ? (
                       <div className="flex gap-2">
-                        <input type="text" autoFocus className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                          value={nuevo.marca} onChange={e => setNuevo({ ...nuevo, marca: e.target.value })} placeholder="Ej: Castrol..." />
-                        <button type="button" onClick={() => { setIsNuevaMarca(false); setNuevo({ ...nuevo, marca: '' }); }} className="px-3 border border-gray-300 rounded-lg bg-gray-50 text-gray-500 hover:bg-gray-100 font-bold" title="Seleccionar de la lista">✕</button>
+                        <input
+                          type="text"
+                          autoFocus
+                          value={nuevo.marca}
+                          onChange={(e) => setNuevo({ ...nuevo, marca: e.target.value })}
+                          placeholder="Ej: Castrol..."
+                          className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsNuevaMarca(false);
+                            setNuevo({ ...nuevo, marca: '' });
+                          }}
+                          className="px-3 border border-slate-200 rounded-xl bg-slate-50 text-slate-500 hover:bg-slate-100 font-bold cursor-pointer"
+                        >
+                          ✕
+                        </button>
                       </div>
                     ) : (
-                      <select required className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white font-medium"
-                        value={nuevo.marca} onChange={e => {
+                      <select
+                        value={nuevo.marca}
+                        onChange={(e) => {
                           if (e.target.value === 'NUEVA_MARCA') {
                             setIsNuevaMarca(true);
                             setNuevo({ ...nuevo, marca: '' });
                           } else {
                             setNuevo({ ...nuevo, marca: e.target.value });
                           }
-                        }}>
-                        <option value="" disabled>Seleccione una...</option>
-                        {marcasUnicas.map(m => <option key={m} value={m}>{m}</option>)}
-                        <option value="NUEVA_MARCA" className="font-bold text-blue-600">+ Agregar nueva marca</option>
+                        }}
+                        className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white outline-none"
+                      >
+                        <option value="">Sin marca</option>
+                        {marcasUnicas.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                        <option value="NUEVA_MARCA">+ Agregar nueva marca</option>
                       </select>
                     )}
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">SKU <span className="text-red-500">*</span></label>
-                  <input type="text" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" required
-                    value={nuevo.sku} onChange={e => setNuevo({ ...nuevo, sku: e.target.value })} placeholder="ACE-5W30-001" />
-                  <p className="text-xs text-gray-400 mt-1">El SKU debe ser único por producto.</p>
-                </div>
-
-                {editando && (
-                  <div className="grid grid-cols-2 gap-5">
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-700 mb-1.5">Stock actual <span className="text-red-500">*</span></label>
-                      <input type="number" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" required
-                        value={nuevo.stock_actual} onChange={e => setNuevo({ ...nuevo, stock_actual: e.target.value })} placeholder="0" />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-700 mb-1.5">Stock mínimo</label>
-                      <input type="number" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                        value={nuevo.stock_minimo} onChange={e => setNuevo({ ...nuevo, stock_minimo: e.target.value })} placeholder="10" />
-                    </div>
-                  </div>
-                )}
-                {!editando && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-1.5">Stock mínimo</label>
-                    <input type="number" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                      value={nuevo.stock_minimo} onChange={e => setNuevo({ ...nuevo, stock_minimo: e.target.value })} placeholder="10" />
-                    <p className="text-xs text-gray-500 mt-2">El stock inicial se asigna en 0 automáticamente.</p>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      SKU <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={nuevo.sku}
+                      onChange={(e) => setNuevo({ ...nuevo, sku: e.target.value })}
+                      placeholder="ACE-5W30-001"
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm outline-none"
+                    />
                   </div>
-                )}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Stock mínimo
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={nuevo.stock_minimo}
+                      onChange={(e) => setNuevo({ ...nuevo, stock_minimo: e.target.value })}
+                      placeholder="5"
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm outline-none"
+                    />
+                  </div>
+                  {editando ? (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Stock actual
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={nuevo.stock_actual}
+                        onChange={(e) => setNuevo({ ...nuevo, stock_actual: e.target.value })}
+                        className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm outline-none"
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Cant. comprada
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={nuevo.cantidad_comprada}
+                        onChange={(e) => setNuevo({ ...nuevo, cantidad_comprada: e.target.value })}
+                        className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-1.5">Precio de compra (MXN)</label>
-                    <input type="number" step="0.01" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                      value={nuevo.precio_unitario} onChange={e => setNuevo({ ...nuevo, precio_unitario: e.target.value })} placeholder="180.00" />
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Precio de compra (MXN)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={nuevo.precio_unitario}
+                      onChange={(e) => setNuevo({ ...nuevo, precio_unitario: e.target.value })}
+                      placeholder="180.00"
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm outline-none"
+                    />
                   </div>
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-1.5">Precio de venta (MXN) <span className="text-red-500">*</span></label>
-                    <input type="number" step="0.01" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" required
-                      value={nuevo.precio_venta} onChange={e => setNuevo({ ...nuevo, precio_venta: e.target.value })} placeholder="250.00" />
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Precio de venta (MXN) <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      value={nuevo.precio_venta}
+                      onChange={(e) => setNuevo({ ...nuevo, precio_venta: e.target.value })}
+                      placeholder="250.00"
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm outline-none"
+                    />
                   </div>
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-1.5">Ubicación en almacén</label>
-                    <input type="text" className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                      value={nuevo.ubicacion_almacen} onChange={e => setNuevo({ ...nuevo, ubicacion_almacen: e.target.value })} placeholder="Tienda - Estante A-3" />
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Ubicación en almacén
+                    </label>
+                    <input
+                      type="text"
+                      value={nuevo.ubicacion_almacen}
+                      onChange={(e) => setNuevo({ ...nuevo, ubicacion_almacen: e.target.value })}
+                      placeholder="Tienda - 5D-1"
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm outline-none"
+                    />
                   </div>
                 </div>
               </form>
 
-              <div className="pt-6 mt-4 flex justify-end gap-3 shrink-0">
-                <button type="button" onClick={() => { setShowModal(false); resetForm(); setEditando(false); }} className="px-5 py-2.5 text-sm font-bold text-gray-600 hover:text-gray-900 transition-colors">
+              <div className="pt-5 mt-5 border-t border-slate-100 flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowModal(false);
+                    resetForm();
+                    setEditando(false);
+                  }}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer"
+                >
                   Cancelar
                 </button>
-                <button type="submit" form="productForm" className="px-6 py-2.5 text-sm font-bold text-white bg-[#1a56db] hover:bg-blue-800 rounded-lg transition-colors">
+                <button
+                  type="submit"
+                  form="productForm"
+                  disabled={pluEnUso}
+                  className="px-5 py-2 text-xs font-semibold text-white bg-[#1D64F2] hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl cursor-pointer"
+                >
                   {editando ? 'Guardar cambios' : 'Agregar producto'}
                 </button>
               </div>
@@ -522,83 +1274,83 @@ export default function Productos() {
 
       {/* Modal: Ajustar Stock */}
       {ajustarStockProducto && (
-        <div className="fixed inset-0 bg-black/40 z-[100] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm overflow-hidden flex flex-col">
-            <div className="flex justify-between items-center p-5 border-b border-gray-100">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-amber-50 text-amber-500 rounded-lg flex items-center justify-center">
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" />
-                  </svg>
-                </div>
-                <h2 className="text-lg font-bold text-gray-900">Ajustar stock</h2>
-              </div>
-              <button type="button" onClick={() => setAjustarStockProducto(null)} className="text-gray-400 hover:text-gray-600 hover:bg-gray-50 p-1.5 rounded-lg transition-colors">
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                </svg>
+        <div className="fixed inset-0 bg-black/45 z-[100] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm overflow-hidden">
+            <div className="flex justify-between items-center px-6 py-4 border-b border-slate-100">
+              <h2 className="text-base font-bold text-[#101C3D]">Ajustar stock</h2>
+              <button
+                type="button"
+                onClick={() => setAjustarStockProducto(null)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
+              >
+                ✕
               </button>
             </div>
-
-            <form onSubmit={confirmarAjusteStock} className="p-5">
-              <p className="text-sm text-gray-500 mb-4">
-                Ingresa la nueva cantidad en existencia para el producto <strong className="text-gray-800">{ajustarStockProducto.nombre}</strong>.
+            <form onSubmit={confirmarAjusteStock} className="p-6 space-y-4">
+              <p className="text-xs text-slate-500">
+                Producto: <strong className="text-[#101C3D]">{ajustarStockProducto.nombre}</strong>
               </p>
-
-              <div className="mb-6">
-                <label className="block text-xs font-bold text-gray-600 uppercase tracking-wider mb-2">Cantidad de stock actual</label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    required
-                    min="0"
-                    autoFocus
-                    value={nuevoStockVal}
-                    onChange={e => setNuevoStockVal(e.target.value)}
-                    className="w-full text-center text-3xl font-black text-gray-900 py-4 border-2 border-gray-200 rounded-xl focus:border-blue-500 focus:ring-0 outline-none transition-colors"
-                  />
-                  <div className="absolute right-4 top-1/2 -translate-y-1/2 flex flex-col gap-1">
-                    <button type="button" onClick={() => setNuevoStockVal(Number(nuevoStockVal) + 1)} className="text-gray-400 hover:text-gray-700"><svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}><path strokeLinecap="round" strokeLinejoin="round" d="M4.5 15.75l7.5-7.5 7.5 7.5" /></svg></button>
-                    <button type="button" onClick={() => setNuevoStockVal(Math.max(0, Number(nuevoStockVal) - 1))} className="text-gray-400 hover:text-gray-700"><svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" /></svg></button>
-                  </div>
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nuevo stock actual
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  required
+                  autoFocus
+                  value={nuevoStockVal}
+                  onChange={(e) => setNuevoStockVal(e.target.value)}
+                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2]"
+                />
               </div>
-
-              <div className="flex gap-3">
-                <button type="button" onClick={() => setAjustarStockProducto(null)} className="flex-1 px-4 py-2.5 text-sm font-bold text-gray-600 hover:bg-gray-100 rounded-lg transition-colors">
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAjustarStockProducto(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer"
+                >
                   Cancelar
                 </button>
-                <button type="submit" className="flex-1 px-4 py-2.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors shadow-md">
-                  Confirmar
+                <button
+                  type="submit"
+                  className="px-5 py-2 text-xs font-semibold text-white bg-[#1D64F2] hover:bg-blue-700 rounded-xl cursor-pointer"
+                >
+                  Actualizar
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
-      {/* Modal: Confirmar Eliminar */}
+
+      {/* Modal: Confirmar eliminación */}
       {productoAEliminar && (
-        <div className="fixed inset-0 bg-black/40 z-[100] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm overflow-hidden flex flex-col p-6 text-center">
-            <div className="w-16 h-16 bg-red-100 text-red-500 rounded-full flex items-center justify-center mx-auto mb-4">
-              <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
-            </div>
-            <h2 className="text-xl font-bold text-gray-900 mb-2">¿Eliminar producto?</h2>
-            <p className="text-gray-500 text-sm mb-6">Esta acción no se puede deshacer. Todo el stock será borrado permanentemente.</p>
-            <div className="flex gap-3">
-              <button type="button" onClick={() => setProductoAEliminar(null)} className="flex-1 px-4 py-2.5 text-sm font-bold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors">
+        <div className="fixed inset-0 bg-black/45 z-[100] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 space-y-4">
+            <h3 className="text-base font-bold text-[#101C3D]">Eliminar producto</h3>
+            <p className="text-xs text-slate-500">
+              ¿Estás seguro de que deseas eliminar este producto del catálogo? Esta acción no se puede deshacer.
+            </p>
+            <div className="flex justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setProductoAEliminar(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer"
+              >
                 Cancelar
               </button>
-              <button type="button" onClick={confirmarEliminar} className="flex-1 px-4 py-2.5 text-sm font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors shadow-md">
-                Sí, eliminar
+              <button
+                type="button"
+                onClick={confirmarEliminar}
+                className="px-5 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-xl cursor-pointer"
+              >
+                Eliminar
               </button>
             </div>
           </div>
         </div>
       )}
-
     </AdminLayout>
   );
 }

@@ -35,16 +35,63 @@ const getCategoriasProducto = async (req, res) => {
  * Crea un nuevo producto.
  */
 const createProducto = async (req, res) => {
-  const { nombre, precio_unitario, precio_venta, stock_minimo, stock_actual, categoria, sku, ubicacion_almacen, marca, cantidad_comprada } = req.body;
+  const {
+    nombre,
+    precio_unitario,
+    precio_venta,
+    stock_minimo,
+    stock_actual,
+    categoria,
+    sku,
+    ubicacion_almacen,
+    marca,
+    cantidad_comprada,
+    numero_parte,
+    clave_sat,
+    codigo_barras,
+    plu,
+  } = req.body;
+
+  const cleanPlu = plu && String(plu).trim() ? String(plu).trim() : null;
+  const cleanBarras = codigo_barras && String(codigo_barras).trim() ? String(codigo_barras).trim() : null;
+  const cleanParte = numero_parte && String(numero_parte).trim() ? String(numero_parte).trim() : null;
+  const cleanSat = clave_sat && String(clave_sat).trim() ? String(clave_sat).trim() : null;
+
+  if (cleanPlu && !/^\d+$/.test(cleanPlu)) {
+    return res.status(400).json({ error: 'El PLU debe contener únicamente números.' });
+  }
+
   try {
     const { rows } = await pool.query(
-      `INSERT INTO Productos (nombre, precio_unitario, precio_venta, stock_minimo, stock_actual, categoria, sku, ubicacion_almacen, marca, cantidad_comprada)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
-      [nombre, precio_unitario || 0, precio_venta || 0, stock_minimo || 0, stock_actual || 0, categoria || null, sku || null, ubicacion_almacen || null, marca || null, cantidad_comprada || 0]
+      `INSERT INTO Productos (
+         nombre, precio_unitario, precio_venta, stock_minimo, stock_actual,
+         categoria, sku, ubicacion_almacen, marca, cantidad_comprada,
+         numero_parte, clave_sat, codigo_barras, plu
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+      [
+        nombre,
+        precio_unitario || 0,
+        precio_venta || 0,
+        stock_minimo || 0,
+        stock_actual || 0,
+        categoria || null,
+        sku || null,
+        ubicacion_almacen || null,
+        marca || null,
+        cantidad_comprada || 0,
+        cleanParte,
+        cleanSat,
+        cleanBarras,
+        cleanPlu,
+      ]
     );
     res.status(201).json(rows[0]);
   } catch (err) {
     if (err.code === '23505') {
+      if ((err.constraint || '').includes('plu') || (err.detail || '').includes('(plu)')) {
+        return res.status(409).json({ error: 'Ese número PLU ya está asignado a otro producto. Cada PLU solo puede usarse una vez.' });
+      }
       return res.status(409).json({ error: 'Ya existe un producto con ese SKU. Por favor usa uno diferente.' });
     }
     console.error('Error al crear producto:', err);
@@ -58,7 +105,32 @@ const createProducto = async (req, res) => {
  */
 const updateProducto = async (req, res) => {
   const { id } = req.params;
-  const { nombre, precio_unitario, precio_venta, stock_minimo, stock_actual, categoria, sku, ubicacion_almacen, marca, cantidad_comprada } = req.body;
+  const {
+    nombre,
+    precio_unitario,
+    precio_venta,
+    stock_minimo,
+    stock_actual,
+    categoria,
+    sku,
+    ubicacion_almacen,
+    marca,
+    cantidad_comprada,
+    numero_parte,
+    clave_sat,
+    codigo_barras,
+    plu,
+  } = req.body;
+
+  const cleanPlu = plu && String(plu).trim() ? String(plu).trim() : null;
+  const cleanBarras = codigo_barras && String(codigo_barras).trim() ? String(codigo_barras).trim() : null;
+  const cleanParte = numero_parte && String(numero_parte).trim() ? String(numero_parte).trim() : null;
+  const cleanSat = clave_sat && String(clave_sat).trim() ? String(clave_sat).trim() : null;
+
+  if (cleanPlu && !/^\d+$/.test(cleanPlu)) {
+    return res.status(400).json({ error: 'El PLU debe contener únicamente números.' });
+  }
+
   try {
     const { rows } = await pool.query(
       `UPDATE Productos SET
@@ -71,14 +143,37 @@ const updateProducto = async (req, res) => {
          sku = $7,
          ubicacion_almacen = $8,
          marca = $9,
-         cantidad_comprada = COALESCE($10, cantidad_comprada)
-       WHERE idProductos = $11 RETURNING *`,
-      [nombre, precio_unitario || 0, precio_venta || 0, stock_minimo || 0, stock_actual || 0, categoria || null, sku || null, ubicacion_almacen || null, marca || null, cantidad_comprada ?? null, id]
+         cantidad_comprada = COALESCE($10, cantidad_comprada),
+         numero_parte = $11,
+         clave_sat = $12,
+         codigo_barras = $13,
+         plu = $14
+       WHERE idProductos = $15 RETURNING *`,
+      [
+        nombre,
+        precio_unitario || 0,
+        precio_venta || 0,
+        stock_minimo || 0,
+        stock_actual || 0,
+        categoria || null,
+        sku || null,
+        ubicacion_almacen || null,
+        marca || null,
+        cantidad_comprada ?? null,
+        cleanParte,
+        cleanSat,
+        cleanBarras,
+        cleanPlu,
+        id,
+      ]
     );
     if (rows.length === 0) return res.status(404).json({ error: 'Producto no encontrado' });
     res.json(rows[0]);
   } catch (err) {
     if (err.code === '23505') {
+      if ((err.constraint || '').includes('plu') || (err.detail || '').includes('(plu)')) {
+        return res.status(409).json({ error: 'Ese número PLU ya está asignado a otro producto. Cada PLU solo puede usarse una vez.' });
+      }
       return res.status(409).json({ error: 'Ya existe un producto con ese SKU. Por favor usa uno diferente.' });
     }
     console.error('Error al actualizar producto:', err);
