@@ -73,15 +73,47 @@ export default function Ventas() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
   }, [categoriasCatalogo, productos]);
 
-  // Productos filtrados para el catálogo POS
+  // Mapa de grupos de equivalencia para buscar marcas alternas en Punto de Venta
+  const equivalentesPorGrupo = useMemo(() => {
+    const map = new Map();
+    productos.forEach((p) => {
+      if (p.grupo_equivalencia_id) {
+        if (!map.has(p.grupo_equivalencia_id)) map.set(p.grupo_equivalencia_id, []);
+        map.get(p.grupo_equivalencia_id).push(p);
+      }
+    });
+    return map;
+  }, [productos]);
+
+  // Productos filtrados para el catálogo POS (incluye equivalentes del mismo grupo al buscar)
   const productosFiltrados = useMemo(() => {
     const q = busquedaProd.trim().toLowerCase();
+    const matchedGroups = new Set();
+    if (q) {
+      productos.forEach((p) => {
+        const directMatch =
+          (p.nombre || '').toLowerCase().includes(q) ||
+          (p.sku || '').toLowerCase().includes(q) ||
+          (p.numero_parte || '').toLowerCase().includes(q) ||
+          (p.codigo_barras || '').toLowerCase().includes(q) ||
+          (p.plu || '').toLowerCase().includes(q) ||
+          (p.marca || '').toLowerCase().includes(q);
+        if (directMatch && p.grupo_equivalencia_id) {
+          matchedGroups.add(p.grupo_equivalencia_id);
+        }
+      });
+    }
+
     return productos.filter((p) => {
       const matchCat = !categoriaFiltro || (p.categoria || '') === categoriaFiltro;
       const matchQuery =
         !q ||
+        (p.grupo_equivalencia_id && matchedGroups.has(p.grupo_equivalencia_id)) ||
         (p.nombre || '').toLowerCase().includes(q) ||
         (p.sku || '').toLowerCase().includes(q) ||
+        (p.numero_parte || '').toLowerCase().includes(q) ||
+        (p.codigo_barras || '').toLowerCase().includes(q) ||
+        (p.plu || '').toLowerCase().includes(q) ||
         (p.marca || '').toLowerCase().includes(q);
       return matchCat && matchQuery;
     });
@@ -392,6 +424,12 @@ export default function Ventas() {
                   const stock = Number(p.stock_actual ?? 0);
                   const enCarrito = carrito.find((item) => item.idproductos === pId);
                   const sinStock = stock <= 0;
+                  const equivs = p.grupo_equivalencia_id
+                    ? (equivalentesPorGrupo.get(p.grupo_equivalencia_id) || []).filter(
+                        (other) => Number(other.idproductos ?? other.idProductos) !== Number(pId)
+                      )
+                    : [];
+                  const tieneEquivEnStock = equivs.some((e) => Number(e.stock_actual ?? 0) > 0);
 
                   return (
                     <button
@@ -420,8 +458,21 @@ export default function Ventas() {
                         </div>
                         <div className="text-[11px] text-slate-400 mt-1 truncate">
                           {p.sku ? `SKU: ${p.sku}` : 'Sin SKU'}
-                          {p.categoria ? ` · ${p.categoria}` : ''}
+                          {p.numero_parte ? ` · P/N: ${p.numero_parte}` : ''}
+                          {p.marca ? ` · ${p.marca}` : ''}
                         </div>
+                        {equivs.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            <span className="inline-block px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold">
+                              ⇄ {equivs.length} equiv.
+                            </span>
+                            {sinStock && tieneEquivEnStock && (
+                              <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
+                                Marca alterna en stock
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between pt-2 border-t border-slate-100">

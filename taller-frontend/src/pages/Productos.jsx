@@ -7,6 +7,7 @@ import {
   createProducto,
   updateProducto,
   deleteProducto,
+  removeEquivalenciaProducto,
 } from '../utils/api';
 
 const PAGE_SIZE = 50;
@@ -51,6 +52,12 @@ export default function Productos() {
   const [isNuevaMarca, setIsNuevaMarca] = useState(false);
   const [productoAEliminar, setProductoAEliminar] = useState(null);
 
+  // Grupo de equivalencia (emparejamiento de números de parte entre marcas)
+  const [equivalentesSeleccionados, setEquivalentesSeleccionados] = useState([]);
+  const [equivSearch, setEquivSearch] = useState('');
+  const [showEquivDropdown, setShowEquivDropdown] = useState(false);
+  const [verEquivalentesProducto, setVerEquivalentesProducto] = useState(null);
+
   const loadProductos = async () => {
     try {
       const [data, cats] = await Promise.all([
@@ -74,6 +81,9 @@ export default function Productos() {
   const resetForm = () => {
     setIsNuevaCategoria(false);
     setIsNuevaMarca(false);
+    setEquivalentesSeleccionados([]);
+    setEquivSearch('');
+    setShowEquivDropdown(false);
     setNuevo({
       id: null,
       nombre: '',
@@ -153,6 +163,7 @@ export default function Productos() {
         cantidad_comprada: Number(nuevo.cantidad_comprada) || 0,
         sku: nuevo.sku || '',
         ubicacion_almacen: nuevo.ubicacion_almacen || '',
+        equivalentes_ids: equivalentesSeleccionados.map((p) => Number(p.idproductos)),
       };
 
       if (editando) {
@@ -174,6 +185,18 @@ export default function Productos() {
   const prepararEdicion = (p) => {
     setIsNuevaCategoria(false);
     setIsNuevaMarca(false);
+    setEquivSearch('');
+    setShowEquivDropdown(false);
+    if (p.grupo_equivalencia_id) {
+      const actuales = productos.filter(
+        (other) =>
+          other.grupo_equivalencia_id === p.grupo_equivalencia_id &&
+          Number(other.idproductos) !== Number(p.idproductos)
+      );
+      setEquivalentesSeleccionados(actuales);
+    } else {
+      setEquivalentesSeleccionados([]);
+    }
     const usaPlu = Boolean(p.plu && !p.codigo_barras);
     setNuevo({
       id: p.idproductos,
@@ -318,8 +341,70 @@ export default function Productos() {
     [arbolCategorias, categoriaPrincipalFiltro]
   );
 
+  // Mapa de grupos de equivalencia (grupo_equivalencia_id -> lista de productos)
+  const equivalentesPorGrupo = useMemo(() => {
+    const map = new Map();
+    productos.forEach((p) => {
+      if (p.grupo_equivalencia_id) {
+        if (!map.has(p.grupo_equivalencia_id)) map.set(p.grupo_equivalencia_id, []);
+        map.get(p.grupo_equivalencia_id).push(p);
+      }
+    });
+    return map;
+  }, [productos]);
+
+  // Buscador de productos equivalentes dentro del modal (máx 20)
+  const equivMatches = useMemo(() => {
+    const q = equivSearch.trim().toLowerCase();
+    const selectedIds = new Set(equivalentesSeleccionados.map((p) => Number(p.idproductos)));
+    return productos
+      .filter((p) => {
+        const pid = Number(p.idproductos);
+        if (pid === Number(nuevo.id) || selectedIds.has(pid)) return false;
+        if (!q) return true;
+        return (
+          (p.nombre || '').toLowerCase().includes(q) ||
+          (p.numero_parte || '').toLowerCase().includes(q) ||
+          (p.sku || '').toLowerCase().includes(q) ||
+          (p.marca || '').toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 20);
+  }, [productos, equivSearch, equivalentesSeleccionados, nuevo.id]);
+
+  const handleSalirDeGrupo = async (prodId) => {
+    try {
+      await removeEquivalenciaProducto(prodId);
+      toast.success('Producto desvinculado del grupo de equivalencia');
+      setEquivalentesSeleccionados([]);
+      setVerEquivalentesProducto(null);
+      await loadProductos();
+    } catch (err) {
+      toast.error(err.message, 'No se pudo desvincular');
+    }
+  };
+
   const productosFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
+    // Si hay búsqueda, incluir también productos que pertenezcan al mismo grupo de equivalencia que una coincidencia
+    const matchedGroups = new Set();
+    if (q) {
+      productos.forEach((p) => {
+        const directMatch =
+          (p.nombre || '').toLowerCase().includes(q) ||
+          (p.sku || '').toLowerCase().includes(q) ||
+          (p.numero_parte || '').toLowerCase().includes(q) ||
+          (p.clave_sat || '').toLowerCase().includes(q) ||
+          (p.codigo_barras || '').toLowerCase().includes(q) ||
+          (p.plu || '').toLowerCase().includes(q) ||
+          (p.marca || '').toLowerCase().includes(q) ||
+          (p.ubicacion_almacen || '').toLowerCase().includes(q);
+        if (directMatch && p.grupo_equivalencia_id) {
+          matchedGroups.add(p.grupo_equivalencia_id);
+        }
+      });
+    }
+
     return productos
       .filter((p) => {
         if (subcategoriaFiltro) return p.categoria === subcategoriaFiltro;
@@ -340,6 +425,7 @@ export default function Productos() {
       .filter(
         (p) =>
           !q ||
+          (p.grupo_equivalencia_id && matchedGroups.has(p.grupo_equivalencia_id)) ||
           (p.nombre || '').toLowerCase().includes(q) ||
           (p.sku || '').toLowerCase().includes(q) ||
           (p.numero_parte || '').toLowerCase().includes(q) ||
@@ -742,6 +828,11 @@ export default function Productos() {
                       const stockMinimo = Number(p.stock_minimo || 0);
                       const cantComprada = Number(p.cantidad_comprada || 0);
                       const isLow = stockMinimo > 0 && stockActual < stockMinimo;
+                      const grupoEquivs = p.grupo_equivalencia_id
+                        ? (equivalentesPorGrupo.get(p.grupo_equivalencia_id) || []).filter(
+                            (other) => Number(other.idproductos) !== Number(p.idproductos)
+                          )
+                        : [];
 
                       return (
                         <tr
@@ -771,12 +862,22 @@ export default function Productos() {
                             <div className="font-semibold text-[#101C3D] truncate" title={p.nombre}>
                               {p.nombre}
                             </div>
-                            <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-400 mt-0.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400 mt-0.5">
                               {p.categoria && <span className="truncate">{p.categoria}</span>}
                               {p.clave_sat && (
                                 <span className="text-[10px] text-slate-400">
                                   · SAT: {p.clave_sat}
                                 </span>
+                              )}
+                              {grupoEquivs.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setVerEquivalentesProducto(p)}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-[10px] font-semibold cursor-pointer"
+                                  title="Ver números de parte equivalentes en otras marcas"
+                                >
+                                  ⇄ {grupoEquivs.length} equiv.
+                                </button>
                               )}
                             </div>
                           </td>
@@ -1244,6 +1345,114 @@ export default function Productos() {
                     />
                   </div>
                 </div>
+
+                {/* Grupo de equivalencia (emparejar números de parte entre marcas) */}
+                <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-[#101C3D]">
+                        Grupo de equivalencia (otras marcas compatibles)
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Empareja este producto con filtros o piezas de otras marcas que le quedan a los mismos vehículos.
+                      </p>
+                    </div>
+                    {editando && equivalentesSeleccionados.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleSalirDeGrupo(nuevo.id)}
+                        className="text-[11px] font-semibold text-red-600 hover:underline cursor-pointer"
+                      >
+                        Salir de este grupo
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={equivSearch}
+                      onFocus={() => setShowEquivDropdown(true)}
+                      onBlur={() => setTimeout(() => setShowEquivDropdown(false), 180)}
+                      onChange={(e) => {
+                        setEquivSearch(e.target.value);
+                        setShowEquivDropdown(true);
+                      }}
+                      placeholder="Buscar pieza equivalente por nombre, núm. de parte, SKU o marca..."
+                      className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-xs bg-white outline-none focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2]"
+                    />
+                    {showEquivDropdown && (
+                      <div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-30 divide-y divide-slate-100">
+                        {equivMatches.length === 0 ? (
+                          <div className="px-3 py-2.5 text-xs text-slate-400 text-center">
+                            No se encontraron piezas
+                          </div>
+                        ) : (
+                          equivMatches.map((m) => (
+                            <button
+                              key={m.idproductos}
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                setEquivalentesSeleccionados((prev) => [...prev, m]);
+                                setEquivSearch('');
+                                setShowEquivDropdown(false);
+                              }}
+                              className="w-full text-left px-3.5 py-2 hover:bg-[#F0F5FF] flex items-center justify-between gap-2 text-xs cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-semibold text-[#101C3D] truncate">
+                                  {m.nombre}
+                                </div>
+                                <div className="text-[10px] text-slate-400">
+                                  {m.marca || 'Sin marca'}
+                                  {m.numero_parte ? ` · P/N: ${m.numero_parte}` : ''}
+                                  {m.sku ? ` · SKU: ${m.sku}` : ''}
+                                </div>
+                              </div>
+                              <span className="text-[11px] font-bold text-[#1D64F2] shrink-0">
+                                Stock: {m.stock_actual ?? 0}
+                              </span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {equivalentesSeleccionados.length > 0 && (
+                    <div className="space-y-1.5">
+                      {equivalentesSeleccionados.map((eq) => (
+                        <div
+                          key={eq.idproductos}
+                          className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-lg border border-indigo-100 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-semibold text-[#101C3D]">{eq.nombre}</span>
+                            <span className="text-[11px] text-slate-400 ml-2">
+                              {eq.marca || 'Sin marca'}
+                              {eq.numero_parte ? ` · P/N: ${eq.numero_parte}` : ''} · Stock:{' '}
+                              {eq.stock_actual ?? 0}
+                            </span>
+                          </div>
+                          {!editando && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEquivalentesSeleccionados((prev) =>
+                                  prev.filter((item) => item.idproductos !== eq.idproductos)
+                                )
+                              }
+                              className="text-red-500 hover:bg-red-50 px-1.5 py-0.5 rounded cursor-pointer"
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </form>
 
               <div className="pt-5 mt-5 border-t border-slate-100 flex justify-end gap-2.5">
@@ -1323,6 +1532,81 @@ export default function Productos() {
           </div>
         </div>
       )}
+
+      {/* Modal: Ver Equivalentes del Producto */}
+      {verEquivalentesProducto && (() => {
+        const miembros = verEquivalentesProducto.grupo_equivalencia_id
+          ? equivalentesPorGrupo.get(verEquivalentesProducto.grupo_equivalencia_id) || []
+          : [];
+        return (
+          <div className="fixed inset-0 bg-black/45 z-[100] flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold text-[#101C3D]">
+                    Piezas equivalentes (mismo grupo)
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {verEquivalentesProducto.nombre}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setVerEquivalentesProducto(null)}
+                  className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="p-6 space-y-2.5 max-h-[65vh] overflow-y-auto">
+                {miembros.map((m) => {
+                  const isCurrent = Number(m.idproductos) === Number(verEquivalentesProducto.idproductos);
+                  return (
+                    <div
+                      key={m.idproductos}
+                      className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
+                        isCurrent
+                          ? 'bg-[#F0F5FF] border-[#BFDBFE]'
+                          : 'bg-white border-slate-200/80'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#101C3D] truncate">
+                          {m.nombre}
+                          {isCurrent && (
+                            <span className="ml-2 text-[10px] text-[#1D64F2] font-semibold">
+                              (Seleccionado)
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          {m.marca || 'Sin marca'}
+                          {m.numero_parte ? ` · P/N: ${m.numero_parte}` : ''}
+                          {m.sku ? ` · SKU: ${m.sku}` : ''}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-xs font-bold text-[#1D64F2]">
+                          ${Number(m.precio_venta || 0).toLocaleString()} MXN
+                        </div>
+                        <div
+                          className={`text-[11px] font-semibold ${
+                            Number(m.stock_actual || 0) > 0
+                              ? 'text-emerald-600'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          Stock: {m.stock_actual ?? 0}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal: Confirmar eliminación */}
       {productoAEliminar && (

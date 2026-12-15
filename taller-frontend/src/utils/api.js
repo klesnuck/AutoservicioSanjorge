@@ -124,6 +124,9 @@ export const updateProducto = (id, data) => request(`/api/productos/${id}`, {
 export const deleteProducto = (id) => request(`/api/productos/${id}`, {
   method: 'DELETE',
 });
+export const removeEquivalenciaProducto = (id) => request(`/api/productos/${id}/equivalencia`, {
+  method: 'DELETE',
+});
 
 // ─── Compatibilidad por Modelo ────────────────────────────────────────────────
 export const fetchProductosCompatibles = (idModelos) =>

@@ -1,4 +1,50 @@
+const crypto = require('crypto');
 const pool = require('../db');
+
+/**
+ * Vincula un producto con una lista de productos equivalentes dentro del mismo
+ * `grupo_equivalencia_id` (transitivo: fusiona grupos existentes automáticamente).
+ */
+async function vincularEquivalencias(client, productoId, equivalentesIds) {
+  const cleanIds = [
+    ...new Set(
+      (Array.isArray(equivalentesIds) ? equivalentesIds : [])
+        .map((n) => Number(n))
+        .filter((n) => !Number.isNaN(n) && n > 0 && n !== Number(productoId))
+    ),
+  ];
+  if (cleanIds.length === 0) return null;
+
+  const allIds = [Number(productoId), ...cleanIds];
+  const { rows: existing } = await client.query(
+    `SELECT DISTINCT grupo_equivalencia_id
+     FROM Productos
+     WHERE idProductos = ANY($1::int[]) AND grupo_equivalencia_id IS NOT NULL`,
+    [allIds]
+  );
+
+  const existingGroups = existing.map((r) => r.grupo_equivalencia_id);
+  const targetGroup = existingGroups[0] || crypto.randomUUID();
+
+  if (existingGroups.length > 1) {
+    const others = existingGroups.slice(1);
+    await client.query(
+      `UPDATE Productos
+       SET grupo_equivalencia_id = $1
+       WHERE grupo_equivalencia_id = ANY($2::uuid[])`,
+      [targetGroup, others]
+    );
+  }
+
+  await client.query(
+    `UPDATE Productos
+     SET grupo_equivalencia_id = $1
+     WHERE idProductos = ANY($2::int[])`,
+    [targetGroup, allIds]
+  );
+
+  return targetGroup;
+}
 
 /**
  * GET /api/productos
@@ -50,6 +96,7 @@ const createProducto = async (req, res) => {
     clave_sat,
     codigo_barras,
     plu,
+    equivalentes_ids,
   } = req.body;
 
   const cleanPlu = plu && String(plu).trim() ? String(plu).trim() : null;
@@ -61,8 +108,10 @@ const createProducto = async (req, res) => {
     return res.status(400).json({ error: 'El PLU debe contener únicamente números.' });
   }
 
+  const client = await pool.connect();
   try {
-    const { rows } = await pool.query(
+    await client.query('BEGIN');
+    const { rows } = await client.query(
       `INSERT INTO Productos (
          nombre, precio_unitario, precio_venta, stock_minimo, stock_actual,
          categoria, sku, ubicacion_almacen, marca, cantidad_comprada,
@@ -86,8 +135,15 @@ const createProducto = async (req, res) => {
         cleanPlu,
       ]
     );
-    res.status(201).json(rows[0]);
+    const created = rows[0];
+    if (Array.isArray(equivalentes_ids) && equivalentes_ids.length > 0) {
+      const groupId = await vincularEquivalencias(client, created.idproductos, equivalentes_ids);
+      created.grupo_equivalencia_id = groupId;
+    }
+    await client.query('COMMIT');
+    res.status(201).json(created);
   } catch (err) {
+    await client.query('ROLLBACK');
     if (err.code === '23505') {
       if ((err.constraint || '').includes('plu') || (err.detail || '').includes('(plu)')) {
         return res.status(409).json({ error: 'Ese número PLU ya está asignado a otro producto. Cada PLU solo puede usarse una vez.' });
@@ -96,6 +152,8 @@ const createProducto = async (req, res) => {
     }
     console.error('Error al crear producto:', err);
     res.status(500).json({ error: 'Error al crear producto' });
+  } finally {
+    client.release();
   }
 };
 
@@ -120,6 +178,7 @@ const updateProducto = async (req, res) => {
     clave_sat,
     codigo_barras,
     plu,
+    equivalentes_ids,
   } = req.body;
 
   const cleanPlu = plu && String(plu).trim() ? String(plu).trim() : null;
@@ -131,8 +190,10 @@ const updateProducto = async (req, res) => {
     return res.status(400).json({ error: 'El PLU debe contener únicamente números.' });
   }
 
+  const client = await pool.connect();
   try {
-    const { rows } = await pool.query(
+    await client.query('BEGIN');
+    const { rows } = await client.query(
       `UPDATE Productos SET
          nombre = $1,
          precio_unitario = $2,
@@ -167,9 +228,19 @@ const updateProducto = async (req, res) => {
         id,
       ]
     );
-    if (rows.length === 0) return res.status(404).json({ error: 'Producto no encontrado' });
-    res.json(rows[0]);
+    if (rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Producto no encontrado' });
+    }
+    const updated = rows[0];
+    if (Array.isArray(equivalentes_ids) && equivalentes_ids.length > 0) {
+      const groupId = await vincularEquivalencias(client, Number(id), equivalentes_ids);
+      updated.grupo_equivalencia_id = groupId;
+    }
+    await client.query('COMMIT');
+    res.json(updated);
   } catch (err) {
+    await client.query('ROLLBACK');
     if (err.code === '23505') {
       if ((err.constraint || '').includes('plu') || (err.detail || '').includes('(plu)')) {
         return res.status(409).json({ error: 'Ese número PLU ya está asignado a otro producto. Cada PLU solo puede usarse una vez.' });
@@ -178,6 +249,55 @@ const updateProducto = async (req, res) => {
     }
     console.error('Error al actualizar producto:', err);
     res.status(500).json({ error: 'Error al actualizar producto' });
+  } finally {
+    client.release();
+  }
+};
+
+/**
+ * DELETE /api/productos/:id/equivalencia
+ * Desvincula un producto de su grupo de equivalencia.
+ */
+const quitarEquivalencia = async (req, res) => {
+  const { id } = req.params;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      'SELECT grupo_equivalencia_id FROM Productos WHERE idProductos = $1',
+      [Number(id)]
+    );
+    if (rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Producto no encontrado' });
+    }
+    const oldGroup = rows[0].grupo_equivalencia_id;
+    await client.query(
+      'UPDATE Productos SET grupo_equivalencia_id = NULL WHERE idProductos = $1',
+      [Number(id)]
+    );
+
+    if (oldGroup) {
+      const { rows: rest } = await client.query(
+        'SELECT idProductos FROM Productos WHERE grupo_equivalencia_id = $1',
+        [oldGroup]
+      );
+      if (rest.length <= 1) {
+        await client.query(
+          'UPDATE Productos SET grupo_equivalencia_id = NULL WHERE grupo_equivalencia_id = $1',
+          [oldGroup]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    res.json({ success: true });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Error al desvincular equivalencia:', err);
+    res.status(500).json({ error: 'Error al desvincular equivalencia' });
+  } finally {
+    client.release();
   }
 };
 
@@ -197,4 +317,11 @@ const deleteProducto = async (req, res) => {
   }
 };
 
-module.exports = { getProductos, getCategoriasProducto, createProducto, updateProducto, deleteProducto };
+module.exports = {
+  getProductos,
+  getCategoriasProducto,
+  createProducto,
+  updateProducto,
+  deleteProducto,
+  quitarEquivalencia,
+};
