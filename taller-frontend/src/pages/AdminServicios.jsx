@@ -24,7 +24,7 @@ export default function AdminServicios() {
   const [marcas, setMarcas] = useState([]);
   const [anios, setAnios] = useState([]);
   const [motores, setMotores] = useState([]);
-  const [vehiculosCatalogo, setVehiculosCatalogo] = useState([]);
+  const [modelosAssoc, setModelosAssoc] = useState([]);
 
   const [loading, setLoading] = useState(true);
   const [savingAssoc, setSavingAssoc] = useState(false);
@@ -34,9 +34,10 @@ export default function AdminServicios() {
 
   const [selectedServiceId, setSelectedServiceId] = useState(null);
 
-  // Formulario de asociación Vehículo (Marca/Modelo + Año + Motor) + Refacciones
+  // Formulario de asociación Vehículo (Marca + Modelo + Año + Motor) + Refacciones
   const [assocForm, setAssocForm] = useState({
-    vehiculoKey: '',
+    idMarcas: '',
+    idModelos: '',
     idAnio: '',
     idMotores: '',
   });
@@ -101,31 +102,6 @@ export default function AdminServicios() {
       setMarcas(marcasArr);
       setAnios(Array.isArray(anis) ? anis : []);
       setMotores(Array.isArray(mots) ? mots : []);
-
-      // Cargar combinaciones Marca + Modelo para el selector único "Marca y modelo"
-      const combos = [];
-      await Promise.all(
-        marcasArr.map(async (m) => {
-          const mId = m.idmarcas ?? m.idMarcas ?? m.id;
-          if (!mId) return;
-          try {
-            const mods = await fetchModelosByMarca(mId);
-            (Array.isArray(mods) ? mods : []).forEach((mod) => {
-              const modId = mod.idmodelo ?? mod.idModelos ?? mod.idmodelos ?? mod.id;
-              combos.push({
-                key: `${mId}-${modId}`,
-                label: `${m.nombre} ${mod.nombre}`.trim(),
-                idMarcas: Number(mId),
-                idModelos: Number(modId),
-              });
-            });
-          } catch {
-            // ignorar marca sin modelos
-          }
-        })
-      );
-      combos.sort((a, b) => a.label.localeCompare(b.label, 'es'));
-      setVehiculosCatalogo(combos);
     } catch {
       // mantener catálogos vacíos si falla
     }
@@ -200,13 +176,28 @@ export default function AdminServicios() {
   }, [productos, modalProdSearch]);
 
   const resetAssocForm = () => {
-    setAssocForm({ vehiculoKey: '', idAnio: '', idMotores: '' });
+    setAssocForm({ idMarcas: '', idModelos: '', idAnio: '', idMotores: '' });
+    setModelosAssoc([]);
     setAssocRefacciones([]);
     setAssocProdId('');
     setAssocProdSearch('');
     setShowAssocDropdown(false);
     setAssocProdCant(1);
     setEditingAssocId(null);
+  };
+
+  const handleAssocMarcaChange = async (idMarcas) => {
+    setAssocForm((prev) => ({ ...prev, idMarcas, idModelos: '' }));
+    if (idMarcas) {
+      try {
+        const mods = await fetchModelosByMarca(idMarcas);
+        setModelosAssoc(Array.isArray(mods) ? mods : []);
+      } catch {
+        setModelosAssoc([]);
+      }
+    } else {
+      setModelosAssoc([]);
+    }
   };
 
   // Añadir refacción al vehículo que se está asociando
@@ -252,14 +243,12 @@ export default function AdminServicios() {
   const handleAsociarVehiculo = async (e) => {
     e.preventDefault();
     if (!activeServiceId) return;
-    if (!assocForm.vehiculoKey) {
-      setError('Selecciona una marca y modelo para asociar.');
+    if (!assocForm.idMarcas || !assocForm.idModelos) {
+      setError('Selecciona marca y modelo para asociar.');
       return;
     }
-
-    const vehObj = vehiculosCatalogo.find((v) => v.key === assocForm.vehiculoKey);
-    if (!vehObj) {
-      setError('Vehículo seleccionado no válido.');
+    if (!assocForm.idMotores) {
+      setError('Debes seleccionar un motor específico.');
       return;
     }
 
@@ -267,10 +256,10 @@ export default function AdminServicios() {
       setSavingAssoc(true);
       setError('');
       const payload = {
-        idMarcas: vehObj.idMarcas,
-        idModelos: vehObj.idModelos,
+        idMarcas: Number(assocForm.idMarcas),
+        idModelos: Number(assocForm.idModelos),
         idAnio: assocForm.idAnio ? Number(assocForm.idAnio) : null,
-        idMotores: assocForm.idMotores ? Number(assocForm.idMotores) : null,
+        idMotores: Number(assocForm.idMotores),
         refacciones: assocRefacciones.map((r) => ({ id: r.id, cantidad: r.cantidad })),
       };
 
@@ -291,10 +280,22 @@ export default function AdminServicios() {
     }
   };
 
-  const handleEditarAsociacion = (item) => {
+  const handleEditarAsociacion = async (item) => {
     setEditingAssocId(item.id);
+    const idMarca = item.idMarcas ? String(item.idMarcas) : '';
+    if (idMarca) {
+      try {
+        const mods = await fetchModelosByMarca(idMarca);
+        setModelosAssoc(Array.isArray(mods) ? mods : []);
+      } catch {
+        setModelosAssoc([]);
+      }
+    } else {
+      setModelosAssoc([]);
+    }
     setAssocForm({
-      vehiculoKey: `${item.idMarcas}-${item.idModelos}`,
+      idMarcas: idMarca,
+      idModelos: item.idModelos ? String(item.idModelos) : '',
       idAnio: item.idAnio ? String(item.idAnio) : '',
       idMotores: item.idMotores ? String(item.idMotores) : '',
     });
@@ -760,26 +761,54 @@ export default function AdminServicios() {
                       onSubmit={handleAsociarVehiculo}
                       className="mt-4 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-4 space-y-4"
                     >
-                      {/* Fila 1: Marca/Modelo, Año y Motor */}
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {/* Fila 1: Marca, Modelo, Año y Motor */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                         <div>
                           <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                            MARCA Y MODELO *
+                            MARCA *
                           </label>
                           <select
                             required
-                            value={assocForm.vehiculoKey}
-                            onChange={(e) =>
-                              setAssocForm((prev) => ({ ...prev, vehiculoKey: e.target.value }))
-                            }
+                            value={assocForm.idMarcas}
+                            onChange={(e) => handleAssocMarcaChange(e.target.value)}
                             className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
                           >
-                            <option value="">Seleccionar vehículo</option>
-                            {vehiculosCatalogo.map((v) => (
-                              <option key={v.key} value={v.key}>
-                                {v.label}
-                              </option>
-                            ))}
+                            <option value="">Seleccionar marca</option>
+                            {marcas.map((m) => {
+                              const id = m.idmarcas ?? m.idMarcas ?? m.id;
+                              return (
+                                <option key={id} value={id}>
+                                  {m.nombre}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                            MODELO *
+                          </label>
+                          <select
+                            required
+                            disabled={!assocForm.idMarcas}
+                            value={assocForm.idModelos}
+                            onChange={(e) =>
+                              setAssocForm((prev) => ({ ...prev, idModelos: e.target.value }))
+                            }
+                            className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white disabled:bg-slate-100 text-xs text-slate-700 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                          >
+                            <option value="">
+                              {assocForm.idMarcas ? 'Seleccionar modelo' : 'Elige marca primero'}
+                            </option>
+                            {modelosAssoc.map((mod) => {
+                              const id = mod.idmodelo ?? mod.idModelos ?? mod.idmodelos ?? mod.id;
+                              return (
+                                <option key={id} value={id}>
+                                  {mod.nombre}
+                                </option>
+                              );
+                            })}
                           </select>
                         </div>
 
@@ -808,16 +837,17 @@ export default function AdminServicios() {
 
                         <div>
                           <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                            MOTOR
+                            MOTOR *
                           </label>
                           <select
+                            required
                             value={assocForm.idMotores}
                             onChange={(e) =>
                               setAssocForm((prev) => ({ ...prev, idMotores: e.target.value }))
                             }
                             className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
                           >
-                            <option value="">Todos los motores</option>
+                            <option value="">Seleccionar motor</option>
                             {motores.map((m) => {
                               const id = m.idmotores ?? m.idMotores ?? m.id;
                               return (
@@ -1004,7 +1034,12 @@ export default function AdminServicios() {
                           )}
                           <button
                             type="submit"
-                            disabled={savingAssoc || !assocForm.vehiculoKey}
+                            disabled={
+                              savingAssoc ||
+                              !assocForm.idMarcas ||
+                              !assocForm.idModelos ||
+                              !assocForm.idMotores
+                            }
                             className="inline-flex items-center justify-center gap-1.5 bg-[#1D64F2] hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
                           >
                             <span>

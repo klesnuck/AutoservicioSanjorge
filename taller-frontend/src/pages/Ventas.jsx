@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AdminLayout from '../layouts/AdminLayout';
-import { fetchVentas, createVenta, fetchProductos, fetchCategoriasProducto, fetchUsers } from '../utils/api';
+import { fetchVentas, createVenta, fetchProductos, fetchCategoriasProducto } from '../utils/api';
 
 const METODOS_PAGO = [
   { id: '1', label: 'Efectivo' },
@@ -17,7 +17,6 @@ export default function Ventas() {
   const [ventas, setVentas] = useState([]);
   const [productos, setProductos] = useState([]);
   const [categoriasCatalogo, setCategoriasCatalogo] = useState([]);
-  const [usuarios, setUsuarios] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
@@ -32,7 +31,6 @@ export default function Ventas() {
   const [busquedaHistorial, setBusquedaHistorial] = useState('');
 
   // Estado del Punto de Venta (carrito actual)
-  const [idUsuarios, setIdUsuarios] = useState('');
   const [metodoPago, setMetodoPago] = useState('1');
   const [carrito, setCarrito] = useState([]); // [{ idproductos, nombre, sku, precio_venta, stock_actual, cantidad, subtotal }]
 
@@ -44,16 +42,14 @@ export default function Ventas() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [v, p, cats, u] = await Promise.all([
+      const [v, p, cats] = await Promise.all([
         fetchVentas().catch(() => []),
         fetchProductos().catch(() => []),
         fetchCategoriasProducto().catch(() => []),
-        fetchUsers().catch(() => []),
       ]);
       setVentas(Array.isArray(v) ? v : []);
       setProductos(Array.isArray(p) ? p : []);
       setCategoriasCatalogo(Array.isArray(cats) ? cats : []);
-      setUsuarios(Array.isArray(u) ? u : []);
     } catch (err) {
       setError(err.message || 'Error al cargar datos de ventas');
     } finally {
@@ -167,16 +163,12 @@ export default function Ventas() {
 
   const handleCobrarVenta = async () => {
     if (carrito.length === 0) return;
-    if (!idUsuarios) {
-      setError('Selecciona un cliente antes de cobrar la venta.');
-      return;
-    }
 
     try {
       setSubmitting(true);
       setError('');
       const payload = {
-        idUsuarios: Number(idUsuarios),
+        idUsuarios: null,
         metodo_pago: Number(metodoPago),
         total: subtotalVenta,
         productos: carrito.map((p) => ({
@@ -189,7 +181,6 @@ export default function Ventas() {
 
       await createVenta(payload);
       setCarrito([]);
-      setIdUsuarios('');
       setMetodoPago('1');
       mostrarToast('Venta registrada correctamente');
       await loadData();
@@ -482,23 +473,6 @@ export default function Ventas() {
                 </span>
               </div>
 
-              {/* Selector de cliente */}
-              <div className="pt-4">
-                <label className="block text-xs font-semibold text-slate-600 mb-1.5">Cliente</label>
-                <select
-                  value={idUsuarios}
-                  onChange={(e) => setIdUsuarios(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
-                >
-                  <option value="">Seleccionar cliente</option>
-                  {usuarios.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {`${u.name || ''} ${u.lastname || ''}`.trim() || u.email}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
               {/* Lista de artículos o vacío */}
               <div className="flex-1 py-5 flex flex-col justify-center">
                 {carrito.length === 0 ? (
@@ -746,7 +720,9 @@ export default function Ventas() {
                         <tr key={v.id} className="hover:bg-slate-50/60">
                           <td className="px-4 py-3 font-bold text-[#101C3D]">#{v.id}</td>
                           <td className="px-4 py-3">
-                            <div className="font-semibold text-[#101C3D]">{v.cliente}</div>
+                            <div className="font-semibold text-[#101C3D]">
+                              {v.cliente || 'Público general'}
+                            </div>
                             {v.cliente_correo && (
                               <div className="text-[11px] text-slate-400">{v.cliente_correo}</div>
                             )}

@@ -239,8 +239,8 @@ const saveServicioVehiculo = async (req, res) => {
     const { id } = req.params;
     const { idMarcas, idModelos, idAnio, idMotores, refacciones } = req.body;
 
-    if (!idMarcas || !idModelos) {
-      return res.status(400).json({ error: 'Marca y modelo son obligatorios' });
+    if (!idMarcas || !idModelos || !idMotores) {
+      return res.status(400).json({ error: 'Marca, modelo y motor son obligatorios' });
     }
 
     await client.query('BEGIN');
@@ -282,8 +282,8 @@ const updateServicioVehiculo = async (req, res) => {
     const { id, vehiculoAssocId } = req.params;
     const { idMarcas, idModelos, idAnio, idMotores, refacciones } = req.body;
 
-    if (!idMarcas || !idModelos) {
-      return res.status(400).json({ error: 'Marca y modelo son obligatorios' });
+    if (!idMarcas || !idModelos || !idMotores) {
+      return res.status(400).json({ error: 'Marca, modelo y motor son obligatorios' });
     }
 
     await client.query('BEGIN');

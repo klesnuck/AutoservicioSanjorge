@@ -33,11 +33,21 @@ if (match) {
   }
 }
 
+const isVercel = Boolean(process.env.VERCEL);
+
 const poolConfig = {
   connectionString,
   ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
+  max: isVercel ? 2 : 5,
+  idleTimeoutMillis: 5000,
+  connectionTimeoutMillis: 10000,
+  allowExitOnIdle: true,
 };
 
 const pool = new Pool(poolConfig);
+
+pool.on('error', (err) => {
+  console.error('Error inesperado en conexión inactiva de PostgreSQL:', err.message);
+});
 
 module.exports = pool;

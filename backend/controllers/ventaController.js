@@ -11,7 +11,7 @@ const getVentas = async (req, res) => {
         v.total,
         v.metodo_pago,
         v.fecha,
-        u.nombre as cliente,
+        COALESCE(u.nombre, 'Público general') as cliente,
         u.email as cliente_correo,
         STRING_AGG(p.nombre, ', ') as producto_nombre
       FROM Venta v
@@ -41,7 +41,7 @@ const createVenta = async (req, res) => {
     const resultVenta = await client.query(
       `INSERT INTO Venta (idUsuarios, metodo_pago, total)
        VALUES ($1, $2, $3) RETURNING idVenta`,
-      [idUsuarios, metodo_pago, total]
+      [idUsuarios || null, metodo_pago, Math.round(Number(total || 0))]
     );
     const idVenta = resultVenta.rows[0].idventa;
 
@@ -50,7 +50,7 @@ const createVenta = async (req, res) => {
       await client.query(
         `INSERT INTO DetalleVenta (idVenta, idProductos, cantidad, precio_unitario, subtotal)
          VALUES ($1, $2, $3, $4, $5)`,
-        [idVenta, prod.idproductos, prod.cantidad, prod.precio_venta, prod.subtotal]
+        [idVenta, prod.idproductos, prod.cantidad, Math.round(Number(prod.precio_venta || 0)), Math.round(Number(prod.subtotal || 0))]
       );
 
       // Decrement stock
