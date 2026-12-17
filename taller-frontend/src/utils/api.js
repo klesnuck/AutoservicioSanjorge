@@ -180,3 +180,16 @@ export const updateMantenimientoEstado = (id, estado) => request(`/api/mantenimi
 export const fetchReporteVentas = () => request('/api/reportes/ventas');
 export const fetchReporteProductos = () => request('/api/reportes/productos');
 export const fetchReporteServicios = () => request('/api/reportes/servicios');
+
+// Clientes de Crédito
+export const fetchClientesCredito = () => request('/api/clientes-credito');
+export const createClienteCredito = (data) =>
+  request('/api/clientes-credito', { method: 'POST', body: JSON.stringify(data) });
+export const updateClienteCredito = (id, data) =>
+  request(`/api/clientes-credito/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+export const deleteClienteCredito = (id) =>
+  request(`/api/clientes-credito/${id}`, { method: 'DELETE' });
+export const fetchHistorialClienteCredito = (id) =>
+  request(`/api/clientes-credito/${id}/historial`);
+export const registrarAbonoClienteCredito = (id, data) =>
+  request(`/api/clientes-credito/${id}/abonos`, { method: 'POST', body: JSON.stringify(data) });

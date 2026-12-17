@@ -20,6 +20,7 @@ import Vehiculos from "./pages/Vehiculos";
 import AdminServicios from "./pages/AdminServicios";
 import AdminMantenimiento from "./pages/AdminMantenimiento";
 import Ventas from "./pages/Ventas";
+import ClienteCredito from "./pages/ClienteCredito";
 import AdminVehiculos from "./pages/AdminVehiculos";
 import RemisionTecnico from "./pages/RemisionTecnico";
 import logo from "./assets/logo_final.png";
@@ -136,6 +137,7 @@ function App() {
         <Route path="/admin/remision" element={<AdminRoute><RemisionTecnico /></AdminRoute>} />
         <Route path="/admin/servicios" element={<AdminRoute><AdminServicios /></AdminRoute>} />
         <Route path="/admin/ventas" element={<AdminRoute><Ventas /></AdminRoute>} />
+        <Route path="/admin/cliente-credito" element={<AdminRoute><ClienteCredito /></AdminRoute>} />
         <Route path="/admin/catalogo-vehiculos" element={<AdminRoute><AdminVehiculos /></AdminRoute>} />
       </Routes>
     </div>

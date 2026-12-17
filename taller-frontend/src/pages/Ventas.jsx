@@ -2,12 +2,18 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AdminLayout from '../layouts/AdminLayout';
 import useBarcodeScanner from '../hooks/useBarcodeScanner';
-import { fetchVentas, createVenta, fetchProductos, fetchCategoriasProducto } from '../utils/api';
+import {
+  fetchVentas,
+  createVenta,
+  fetchProductos,
+  fetchCategoriasProducto,
+  fetchClientesCredito,
+} from '../utils/api';
 
 const METODOS_PAGO = [
   { id: '1', label: 'Efectivo' },
   { id: '2', label: 'Tarjeta' },
-  { id: '3', label: 'Transferencia' },
+  { id: '3', label: 'Crédito' },
 ];
 
 const getPrecioProducto = (p) => Number(p?.precio_venta ?? p?.precio_unitario ?? 0);
@@ -22,8 +28,14 @@ export default function Ventas() {
   const [ventas, setVentas] = useState([]);
   const [productos, setProductos] = useState([]);
   const [categoriasCatalogo, setCategoriasCatalogo] = useState([]);
+  const [clientesCredito, setClientesCredito] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+
+  // Selección de cliente de crédito al elegir método "Crédito"
+  const [clienteCreditoSeleccionado, setClienteCreditoSeleccionado] = useState(null);
+  const [showModalClienteCredito, setShowModalClienteCredito] = useState(false);
+  const [busquedaClienteCredito, setBusquedaClienteCredito] = useState('');
 
   // Filtros POS
   const [busquedaProd, setBusquedaProd] = useState('');
@@ -59,15 +71,17 @@ export default function Ventas() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [v, p, cats] = await Promise.all([
+      const [v, p, cats, cc] = await Promise.all([
         fetchVentas().catch(() => []),
         fetchProductos().catch(() => []),
         fetchCategoriasProducto().catch(() => []),
+        fetchClientesCredito().catch(() => []),
       ]);
       const prodList = Array.isArray(p) ? p : [];
       setVentas(Array.isArray(v) ? v : []);
       setProductos(prodList);
       setCategoriasCatalogo(Array.isArray(cats) ? cats : []);
+      setClientesCredito(Array.isArray(cc) ? cc : []);
       if (prodList.length > 0) {
         setSelectedProdId((prev) => prev ?? getProdId(prodList[0]));
       }
@@ -336,7 +350,9 @@ export default function Ventas() {
     [productos, agregarAlCarrito, mostrarToast]
   );
 
-  useBarcodeScanner(handleBarcodeScan, { enabled: !showHistorial && !modalEquivProd });
+  useBarcodeScanner(handleBarcodeScan, {
+    enabled: !showHistorial && !modalEquivProd && !showModalClienteCredito,
+  });
 
   // Guardar ticket en espera (F8)
   const handleGuardarEnEspera = useCallback(() => {
@@ -386,11 +402,30 @@ export default function Ventas() {
   const handleCobrarVenta = useCallback(async () => {
     if (carrito.length === 0 || submitting) return;
 
+    if (metodoPago === '3' && !clienteCreditoSeleccionado) {
+      setShowModalClienteCredito(true);
+      setError('Selecciona el cliente de crédito que adquirirá esta venta.');
+      return;
+    }
+
+    if (metodoPago === '3' && clienteCreditoSeleccionado) {
+      const disp =
+        Number(clienteCreditoSeleccionado.limite_credito || 0) -
+        Number(clienteCreditoSeleccionado.saldo_actual || 0);
+      if (totalVenta > disp) {
+        setError(
+          `Crédito insuficiente para ${clienteCreditoSeleccionado.nombres}. Disponible: $${formatMoney(disp)} MXN.`
+        );
+        return;
+      }
+    }
+
     try {
       setSubmitting(true);
       setError('');
       const payload = {
         idUsuarios: null,
+        id_cliente_credito: metodoPago === '3' ? clienteCreditoSeleccionado?.id : null,
         metodo_pago: Number(metodoPago),
         total: totalVenta,
         productos: carrito.map((p) => ({
@@ -404,15 +439,20 @@ export default function Ventas() {
       await createVenta(payload);
       setCarrito([]);
       setMetodoPago('1');
+      setClienteCreditoSeleccionado(null);
       setTicketNumero((n) => n + 1);
-      mostrarToast('Venta cobrada y registrada correctamente');
+      mostrarToast(
+        metodoPago === '3'
+          ? 'Venta a crédito registrada correctamente'
+          : 'Venta cobrada y registrada correctamente'
+      );
       await loadData();
     } catch (err) {
       setError(err.message || 'No se pudo completar la venta');
     } finally {
       setSubmitting(false);
     }
-  }, [carrito, submitting, metodoPago, totalVenta, mostrarToast]);
+  }, [carrito, submitting, metodoPago, clienteCreditoSeleccionado, totalVenta, mostrarToast]);
 
   // Atajos de teclado POS: Ctrl+K, F8, F9
   useEffect(() => {
@@ -469,6 +509,21 @@ export default function Ventas() {
       minute: '2-digit',
     });
   };
+
+  const clientesCreditoFiltrados = useMemo(() => {
+    const q = busquedaClienteCredito.trim().toLowerCase();
+    if (!q) return clientesCredito;
+    return clientesCredito.filter((c) => {
+      const full = [c.nombres, c.apellido_paterno, c.apellido_materno].filter(Boolean).join(' ').toLowerCase();
+      return (
+        full.includes(q) ||
+        (c.tarjeta || '').toLowerCase().includes(q) ||
+        (c.nombre_corto || '').toLowerCase().includes(q) ||
+        (c.rfc || '').toLowerCase().includes(q) ||
+        (c.telefono_movil || '').toLowerCase().includes(q)
+      );
+    });
+  }, [clientesCredito, busquedaClienteCredito]);
 
   const getMetodoPagoLabel = (id) => {
     const found = METODOS_PAGO.find((m) => Number(m.id) === Number(id));
@@ -1035,7 +1090,12 @@ export default function Ventas() {
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => setMetodoPago(m.id)}
+                        onClick={() => {
+                          setMetodoPago(m.id);
+                          if (m.id === '3') {
+                            setShowModalClienteCredito(true);
+                          }
+                        }}
                         className={`py-1.5 px-2 rounded-md border text-xs transition-colors cursor-pointer ${
                           active
                             ? 'bg-[#EEF4FF] border-[#1D64F2] text-[#1D64F2] font-semibold'
@@ -1047,6 +1107,48 @@ export default function Ventas() {
                     );
                   })}
                 </div>
+
+                {metodoPago === '3' && (
+                  <div className="mt-2 p-2.5 rounded-md border border-[#BFDBFE] bg-[#EEF4FF]/60 flex items-center justify-between gap-2 text-xs">
+                    {clienteCreditoSeleccionado ? (
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#101C3D] truncate">
+                          {clienteCreditoSeleccionado.tarjeta
+                            ? `[${clienteCreditoSeleccionado.tarjeta}] `
+                            : ''}
+                          {[
+                            clienteCreditoSeleccionado.nombres,
+                            clienteCreditoSeleccionado.apellido_paterno,
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Disp: $
+                          {formatMoney(
+                            Math.max(
+                              0,
+                              Number(clienteCreditoSeleccionado.limite_credito || 0) -
+                                Number(clienteCreditoSeleccionado.saldo_actual || 0)
+                            )
+                          )}{' '}
+                          MXN
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] font-medium text-amber-800">
+                        Sin cliente seleccionado
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowModalClienteCredito(true)}
+                      className="shrink-0 px-2.5 py-1 rounded border border-[#1D64F2]/40 bg-white text-[#1D64F2] hover:bg-[#1D64F2] hover:text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                    >
+                      {clienteCreditoSeleccionado ? 'Cambiar' : 'Seleccionar'}
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="border-t border-slate-200 pt-2.5 space-y-1 text-xs">
@@ -1116,6 +1218,155 @@ export default function Ventas() {
           </div>
         </div>
       </div>
+
+      {/* Modal: Seleccionar cliente con crédito */}
+      {showModalClienteCredito && (
+        <div className="fixed inset-0 bg-black/45 z-[110] flex items-center justify-center p-4">
+          <div className="bg-white rounded-md shadow-xl w-full max-w-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[85vh]">
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-[#F8FAFC] flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-[#101C3D]">
+                  Seleccionar cliente de crédito
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Elige el cliente autorizado al que se cargará esta venta de ${formatMoney(totalVenta)} MXN.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowModalClienteCredito(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                autoFocus
+                value={busquedaClienteCredito}
+                onChange={(e) => setBusquedaClienteCredito(e.target.value)}
+                placeholder="Buscar por tarjeta, nombre, nombre corto, RFC o teléfono..."
+                className="flex-1 px-3 py-2 rounded-md border border-slate-200 text-xs sm:text-sm text-slate-800 outline-none focus:border-[#1D64F2]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setShowModalClienteCredito(false);
+                  navigate('/admin/cliente-credito');
+                }}
+                className="px-3.5 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-[#101C3D] cursor-pointer whitespace-nowrap"
+              >
+                + Administrar clientes crédito
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1">
+              {clientesCreditoFiltrados.length === 0 ? (
+                <div className="p-10 text-center">
+                  <p className="text-xs font-bold text-[#101C3D]">
+                    {clientesCredito.length === 0
+                      ? 'Aún no hay clientes con crédito registrados'
+                      : 'Sin coincidencias para esa búsqueda'}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Registra clientes autorizados en el módulo "Cliente crédito".
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowModalClienteCredito(false);
+                      navigate('/admin/cliente-credito');
+                    }}
+                    className="mt-3 px-4 py-2 rounded-md bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Ir a Cliente crédito
+                  </button>
+                </div>
+              ) : (
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-[#F8FAFC] border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    <tr>
+                      <th className="py-2.5 px-3.5">Tarjeta</th>
+                      <th className="py-2.5 px-3">Cliente</th>
+                      <th className="py-2.5 px-3 text-right">Saldo</th>
+                      <th className="py-2.5 px-3 text-right">Disponible</th>
+                      <th className="py-2.5 px-3.5 text-right">Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {clientesCreditoFiltrados.map((c) => {
+                      const disp = Math.max(
+                        0,
+                        Number(c.limite_credito || 0) - Number(c.saldo_actual || 0)
+                      );
+                      const activo = c.credito_activo !== false;
+                      const alcanza = activo && disp >= totalVenta;
+                      const fullName = [c.nombres, c.apellido_paterno, c.apellido_materno]
+                        .filter(Boolean)
+                        .join(' ');
+                      return (
+                        <tr key={c.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-3.5 font-bold text-[#1D64F2] whitespace-nowrap">
+                            {c.tarjeta || `#${c.id}`}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold text-[#101C3D]">{fullName}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {c.nombre_corto ? `${c.nombre_corto} · ` : ''}
+                              {c.telefono_movil || c.telefono_oficina || c.rfc || 'Sin contacto'}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-slate-600 tabular-nums whitespace-nowrap">
+                            ${formatMoney(c.saldo_actual)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                            <span
+                              className={`font-bold tabular-nums ${
+                                !activo
+                                  ? 'text-slate-400'
+                                  : alcanza
+                                  ? 'text-emerald-700'
+                                  : 'text-red-600'
+                              }`}
+                            >
+                              {activo ? `$${formatMoney(disp)}` : 'Suspendido'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              disabled={!alcanza}
+                              onClick={() => {
+                                setClienteCreditoSeleccionado(c);
+                                setShowModalClienteCredito(false);
+                                setBusquedaClienteCredito('');
+                                setError('');
+                              }}
+                              className={`px-3 py-1 rounded text-[11px] font-semibold transition-colors ${
+                                alcanza
+                                  ? 'bg-[#1D64F2] hover:bg-blue-700 text-white cursor-pointer'
+                                  : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                              }`}
+                            >
+                              {!activo
+                                ? 'Bloqueado'
+                                : alcanza
+                                ? 'Seleccionar'
+                                : 'Insuficiente'}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal rápido de Equivalentes */}
       {modalEquivProd && (
