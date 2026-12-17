@@ -386,26 +386,8 @@ export default function Productos() {
 
   const productosFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
-    // Si hay búsqueda, incluir también productos que pertenezcan al mismo grupo de equivalencia que una coincidencia
-    const matchedGroups = new Set();
-    if (q) {
-      productos.forEach((p) => {
-        const directMatch =
-          (p.nombre || '').toLowerCase().includes(q) ||
-          (p.sku || '').toLowerCase().includes(q) ||
-          (p.numero_parte || '').toLowerCase().includes(q) ||
-          (p.clave_sat || '').toLowerCase().includes(q) ||
-          (p.codigo_barras || '').toLowerCase().includes(q) ||
-          (p.plu || '').toLowerCase().includes(q) ||
-          (p.marca || '').toLowerCase().includes(q) ||
-          (p.ubicacion_almacen || '').toLowerCase().includes(q);
-        if (directMatch && p.grupo_equivalencia_id) {
-          matchedGroups.add(p.grupo_equivalencia_id);
-        }
-      });
-    }
 
-    return productos
+    const base = productos
       .filter((p) => {
         if (subcategoriaFiltro) return p.categoria === subcategoriaFiltro;
         if (categoriaPrincipalFiltro !== 'Todas' && activeParentCategory) {
@@ -421,20 +403,70 @@ export default function Productos() {
         if (stockFiltro === 'bajo_stock') return min > 0 && stock < min;
         if (stockFiltro === 'sin_stock') return stock <= 0;
         return true;
-      })
-      .filter(
-        (p) =>
-          !q ||
-          (p.grupo_equivalencia_id && matchedGroups.has(p.grupo_equivalencia_id)) ||
-          (p.nombre || '').toLowerCase().includes(q) ||
-          (p.sku || '').toLowerCase().includes(q) ||
-          (p.numero_parte || '').toLowerCase().includes(q) ||
-          (p.clave_sat || '').toLowerCase().includes(q) ||
-          (p.codigo_barras || '').toLowerCase().includes(q) ||
-          (p.plu || '').toLowerCase().includes(q) ||
-          (p.marca || '').toLowerCase().includes(q) ||
-          (p.ubicacion_almacen || '').toLowerCase().includes(q)
-      );
+      });
+
+    if (!q) return base;
+
+    // 1) Coincidencia exacta por PLU o código de barras (ej. buscar "3" muestra solo PLU 3 o código de barras 3)
+    const isNumeric = /^\d+$/.test(q);
+    const qNum = isNumeric ? String(Number(q)) : null;
+
+    const exactPlu = [];
+    const exactBarcode = [];
+    const exactSeen = new Set();
+
+    base.forEach((p) => {
+      const pId = p.idproductos ?? p.idProductos;
+      const plu = String(p.plu ?? '').trim().toLowerCase();
+      const cb = String(p.codigo_barras ?? '').trim().toLowerCase();
+
+      const matchPlu =
+        Boolean(plu) &&
+        (plu === q || (isNumeric && /^\d+$/.test(plu) && String(Number(plu)) === qNum));
+      const matchCb = Boolean(cb) && cb === q;
+
+      if (matchPlu && !exactSeen.has(pId)) {
+        exactSeen.add(pId);
+        exactPlu.push(p);
+      } else if (matchCb && !exactSeen.has(pId)) {
+        exactSeen.add(pId);
+        exactBarcode.push(p);
+      }
+    });
+
+    if (exactPlu.length > 0 || exactBarcode.length > 0) {
+      return [...exactPlu, ...exactBarcode];
+    }
+
+    // 2) Búsqueda general + equivalentes del mismo grupo
+    const matchedGroups = new Set();
+    base.forEach((p) => {
+      const directMatch =
+        (p.nombre || '').toLowerCase().includes(q) ||
+        (p.sku || '').toLowerCase().includes(q) ||
+        (p.numero_parte || '').toLowerCase().includes(q) ||
+        (p.clave_sat || '').toLowerCase().includes(q) ||
+        (p.codigo_barras || '').toLowerCase().includes(q) ||
+        (p.plu || '').toLowerCase().includes(q) ||
+        (p.marca || '').toLowerCase().includes(q) ||
+        (p.ubicacion_almacen || '').toLowerCase().includes(q);
+      if (directMatch && p.grupo_equivalencia_id) {
+        matchedGroups.add(p.grupo_equivalencia_id);
+      }
+    });
+
+    return base.filter(
+      (p) =>
+        (p.grupo_equivalencia_id && matchedGroups.has(p.grupo_equivalencia_id)) ||
+        (p.nombre || '').toLowerCase().includes(q) ||
+        (p.sku || '').toLowerCase().includes(q) ||
+        (p.numero_parte || '').toLowerCase().includes(q) ||
+        (p.clave_sat || '').toLowerCase().includes(q) ||
+        (p.codigo_barras || '').toLowerCase().includes(q) ||
+        (p.plu || '').toLowerCase().includes(q) ||
+        (p.marca || '').toLowerCase().includes(q) ||
+        (p.ubicacion_almacen || '').toLowerCase().includes(q)
+    );
   }, [
     productos,
     categoriaPrincipalFiltro,

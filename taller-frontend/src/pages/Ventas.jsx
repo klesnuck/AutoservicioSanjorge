@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AdminLayout from '../layouts/AdminLayout';
+import useBarcodeScanner from '../hooks/useBarcodeScanner';
 import { fetchVentas, createVenta, fetchProductos, fetchCategoriasProducto } from '../utils/api';
 
 const METODOS_PAGO = [
@@ -10,9 +11,13 @@ const METODOS_PAGO = [
 ];
 
 const getPrecioProducto = (p) => Number(p?.precio_venta ?? p?.precio_unitario ?? 0);
+const getProdId = (p) => p?.idproductos ?? p?.idProductos;
+const formatMoney = (val) =>
+  Number(val || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function Ventas() {
   const navigate = useNavigate();
+  const searchInputRef = useRef(null);
 
   const [ventas, setVentas] = useState([]);
   const [productos, setProductos] = useState([]);
@@ -20,9 +25,19 @@ export default function Ventas() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
+  // Filtros POS
   const [busquedaProd, setBusquedaProd] = useState('');
+  const [marcaFiltro, setMarcaFiltro] = useState('');
+  const [almacenFiltro, setAlmacenFiltro] = useState('');
   const [categoriaFiltro, setCategoriaFiltro] = useState('');
-  const [limiteVisible, setLimiteVisible] = useState(60);
+  const [stockFiltro, setStockFiltro] = useState('');
+  const [limiteVisible, setLimiteVisible] = useState(50);
+
+  // Producto seleccionado para la barra de detalle inferior
+  const [selectedProdId, setSelectedProdId] = useState(null);
+  const [modalEquivProd, setModalEquivProd] = useState(null);
+
+  // Feedback
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
 
@@ -30,14 +45,16 @@ export default function Ventas() {
   const [showHistorial, setShowHistorial] = useState(false);
   const [busquedaHistorial, setBusquedaHistorial] = useState('');
 
-  // Estado del Punto de Venta (carrito actual)
+  // Estado del Ticket actual y Tickets en espera (F8)
+  const [ticketNumero, setTicketNumero] = useState(1);
   const [metodoPago, setMetodoPago] = useState('1');
-  const [carrito, setCarrito] = useState([]); // [{ idproductos, nombre, sku, precio_venta, stock_actual, cantidad, subtotal }]
+  const [carrito, setCarrito] = useState([]);
+  const [ticketsEnEspera, setTicketsEnEspera] = useState([]);
 
-  const mostrarToast = (msg) => {
+  const mostrarToast = useCallback((msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 3000);
-  };
+  }, []);
 
   const loadData = async () => {
     try {
@@ -47,9 +64,13 @@ export default function Ventas() {
         fetchProductos().catch(() => []),
         fetchCategoriasProducto().catch(() => []),
       ]);
+      const prodList = Array.isArray(p) ? p : [];
       setVentas(Array.isArray(v) ? v : []);
-      setProductos(Array.isArray(p) ? p : []);
+      setProductos(prodList);
       setCategoriasCatalogo(Array.isArray(cats) ? cats : []);
+      if (prodList.length > 0) {
+        setSelectedProdId((prev) => prev ?? getProdId(prodList[0]));
+      }
     } catch (err) {
       setError(err.message || 'Error al cargar datos de ventas');
     } finally {
@@ -61,7 +82,7 @@ export default function Ventas() {
     loadData();
   }, []);
 
-  // Categorías únicas de productos + catálogo BD
+  // Listas de filtros
   const categorias = useMemo(() => {
     const set = new Set();
     categoriasCatalogo.forEach((c) => {
@@ -73,7 +94,25 @@ export default function Ventas() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
   }, [categoriasCatalogo, productos]);
 
-  // Mapa de grupos de equivalencia para buscar marcas alternas en Punto de Venta
+  const marcas = useMemo(() => {
+    const set = new Set();
+    productos.forEach((p) => {
+      if (p.marca && String(p.marca).trim()) set.add(String(p.marca).trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [productos]);
+
+  const almacenes = useMemo(() => {
+    const set = new Set();
+    productos.forEach((p) => {
+      if (p.ubicacion_almacen && String(p.ubicacion_almacen).trim()) {
+        set.add(String(p.ubicacion_almacen).trim());
+      }
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [productos]);
+
+  // Mapa de grupos de equivalencia
   const equivalentesPorGrupo = useMemo(() => {
     const map = new Map();
     productos.forEach((p) => {
@@ -85,89 +124,163 @@ export default function Ventas() {
     return map;
   }, [productos]);
 
-  // Productos filtrados para el catálogo POS (incluye equivalentes del mismo grupo al buscar)
+  const getEquivalentes = useCallback(
+    (prod) => {
+      if (!prod?.grupo_equivalencia_id) return [];
+      const pid = Number(getProdId(prod));
+      return (equivalentesPorGrupo.get(prod.grupo_equivalencia_id) || []).filter(
+        (other) => Number(getProdId(other)) !== pid
+      );
+    },
+    [equivalentesPorGrupo]
+  );
+
+  // Productos filtrados:
+  // 1) Coincidencia exacta por PLU o código de barras
+  // 2) Si no hay coincidencia exacta, búsqueda general + equivalentes
   const productosFiltrados = useMemo(() => {
     const q = busquedaProd.trim().toLowerCase();
-    const matchedGroups = new Set();
-    if (q) {
-      productos.forEach((p) => {
-        const directMatch =
-          (p.nombre || '').toLowerCase().includes(q) ||
-          (p.sku || '').toLowerCase().includes(q) ||
-          (p.numero_parte || '').toLowerCase().includes(q) ||
-          (p.codigo_barras || '').toLowerCase().includes(q) ||
-          (p.plu || '').toLowerCase().includes(q) ||
-          (p.marca || '').toLowerCase().includes(q);
-        if (directMatch && p.grupo_equivalencia_id) {
-          matchedGroups.add(p.grupo_equivalencia_id);
-        }
-      });
+    const base = productos.filter((p) => {
+      if (categoriaFiltro && (p.categoria || '') !== categoriaFiltro) return false;
+      if (marcaFiltro && (p.marca || '') !== marcaFiltro) return false;
+      if (almacenFiltro && (p.ubicacion_almacen || '') !== almacenFiltro) return false;
+      const stock = Number(p.stock_actual ?? 0);
+      const min = Number(p.stock_minimo ?? 0);
+      if (stockFiltro === 'con_stock' && stock <= 0) return false;
+      if (stockFiltro === 'bajo_stock' && !(stock > 0 && min > 0 && stock <= min)) return false;
+      if (stockFiltro === 'sin_stock' && stock > 0) return false;
+      return true;
+    });
+
+    if (!q) return base;
+
+    const isNumeric = /^\d+$/.test(q);
+    const qNum = isNumeric ? String(Number(q)) : null;
+
+    const exactPlu = [];
+    const exactBarcode = [];
+    const exactSeen = new Set();
+
+    base.forEach((p) => {
+      const pId = getProdId(p);
+      const plu = String(p.plu ?? '').trim().toLowerCase();
+      const cb = String(p.codigo_barras ?? '').trim().toLowerCase();
+
+      const matchPlu =
+        Boolean(plu) &&
+        (plu === q || (isNumeric && /^\d+$/.test(plu) && String(Number(plu)) === qNum));
+      const matchCb = Boolean(cb) && cb === q;
+
+      if (matchPlu && !exactSeen.has(pId)) {
+        exactSeen.add(pId);
+        exactPlu.push(p);
+      } else if (matchCb && !exactSeen.has(pId)) {
+        exactSeen.add(pId);
+        exactBarcode.push(p);
+      }
+    });
+
+    if (exactPlu.length > 0 || exactBarcode.length > 0) {
+      return [...exactPlu, ...exactBarcode];
     }
 
-    return productos.filter((p) => {
-      const matchCat = !categoriaFiltro || (p.categoria || '') === categoriaFiltro;
-      const matchQuery =
-        !q ||
+    const matchedGroups = new Set();
+    base.forEach((p) => {
+      const directMatch =
+        (p.nombre || '').toLowerCase().includes(q) ||
+        (p.sku || '').toLowerCase().includes(q) ||
+        (p.numero_parte || '').toLowerCase().includes(q) ||
+        (p.codigo_barras || '').toLowerCase().includes(q) ||
+        (p.plu || '').toLowerCase().includes(q) ||
+        (p.marca || '').toLowerCase().includes(q) ||
+        (p.ubicacion_almacen || '').toLowerCase().includes(q);
+      if (directMatch && p.grupo_equivalencia_id) {
+        matchedGroups.add(p.grupo_equivalencia_id);
+      }
+    });
+
+    return base.filter(
+      (p) =>
         (p.grupo_equivalencia_id && matchedGroups.has(p.grupo_equivalencia_id)) ||
         (p.nombre || '').toLowerCase().includes(q) ||
         (p.sku || '').toLowerCase().includes(q) ||
         (p.numero_parte || '').toLowerCase().includes(q) ||
         (p.codigo_barras || '').toLowerCase().includes(q) ||
         (p.plu || '').toLowerCase().includes(q) ||
-        (p.marca || '').toLowerCase().includes(q);
-      return matchCat && matchQuery;
-    });
-  }, [productos, busquedaProd, categoriaFiltro]);
+        (p.marca || '').toLowerCase().includes(q) ||
+        (p.ubicacion_almacen || '').toLowerCase().includes(q)
+    );
+  }, [productos, busquedaProd, categoriaFiltro, marcaFiltro, almacenFiltro, stockFiltro]);
 
-  // Totales del carrito
+  const selectedProd = useMemo(() => {
+    if (selectedProdId != null) {
+      const found = productos.find((p) => Number(getProdId(p)) === Number(selectedProdId));
+      if (found) return found;
+    }
+    return productosFiltrados[0] || null;
+  }, [productos, productosFiltrados, selectedProdId]);
+
+  // Totales del ticket (precios ya incluyen IVA; se desglosa informativamente)
   const totalArticulos = useMemo(
     () => carrito.reduce((acc, item) => acc + Number(item.cantidad || 0), 0),
     [carrito]
   );
 
-  const subtotalVenta = useMemo(
+  const totalVenta = useMemo(
     () => carrito.reduce((acc, item) => acc + Number(item.subtotal || 0), 0),
     [carrito]
   );
 
-  // Operaciones del carrito
-  const agregarAlCarrito = (prod) => {
-    const prodId = prod.idproductos ?? prod.idProductos;
-    const precio = getPrecioProducto(prod);
-    const stock = Number(prod.stock_actual ?? 9999);
+  const subtotalSinIva = useMemo(() => totalVenta / 1.16, [totalVenta]);
+  const ivaIncluido = useMemo(() => totalVenta - subtotalSinIva, [totalVenta, subtotalSinIva]);
 
-    setCarrito((prev) => {
-      const existente = prev.find((item) => item.idproductos === prodId);
-      if (existente) {
-        const nuevaCant = existente.cantidad + 1;
-        if (stock > 0 && nuevaCant > stock) {
-          setError(`Stock máximo disponible para "${prod.nombre}": ${stock}`);
-          return prev;
-        }
-        return prev.map((item) =>
-          item.idproductos === prodId
-            ? { ...item, cantidad: nuevaCant, subtotal: nuevaCant * item.precio_venta }
-            : item
-        );
-      }
+  // Operaciones del carrito
+  const agregarAlCarrito = useCallback(
+    (prod) => {
+      if (!prod) return;
+      const prodId = getProdId(prod);
+      const precio = getPrecioProducto(prod);
+      const stock = Number(prod.stock_actual ?? 0);
+
+      setSelectedProdId(prodId);
+      setError('');
+
       if (stock <= 0) {
         setError(`"${prod.nombre}" no tiene stock disponible.`);
-        return prev;
+        return;
       }
-      return [
-        ...prev,
-        {
-          idproductos: prodId,
-          nombre: prod.nombre,
-          sku: prod.sku || '',
-          precio_venta: precio,
-          stock_actual: stock,
-          cantidad: 1,
-          subtotal: precio,
-        },
-      ];
-    });
-  };
+
+      setCarrito((prev) => {
+        const existente = prev.find((item) => item.idproductos === prodId);
+        if (existente) {
+          const nuevaCant = existente.cantidad + 1;
+          if (nuevaCant > stock) {
+            setError(`Stock máximo disponible para "${prod.nombre}": ${stock}`);
+            return prev;
+          }
+          return prev.map((item) =>
+            item.idproductos === prodId
+              ? { ...item, cantidad: nuevaCant, subtotal: nuevaCant * item.precio_venta }
+              : item
+          );
+        }
+        return [
+          ...prev,
+          {
+            idproductos: prodId,
+            codigo: prod.numero_parte || prod.plu || prod.sku || `#${prodId}`,
+            nombre: prod.nombre,
+            sku: prod.sku || '',
+            precio_venta: precio,
+            stock_actual: stock,
+            cantidad: 1,
+            subtotal: precio,
+          },
+        ];
+      });
+    },
+    []
+  );
 
   const actualizarCantidad = (prodId, nuevaCant) => {
     const cant = Number(nuevaCant);
@@ -193,8 +306,85 @@ export default function Ventas() {
     setCarrito((prev) => prev.filter((item) => item.idproductos !== prodId));
   };
 
-  const handleCobrarVenta = async () => {
-    if (carrito.length === 0) return;
+  // Escaneo por pistola USB (funciona en cualquier parte de la pantalla)
+  const handleBarcodeScan = useCallback(
+    (code) => {
+      const q = String(code || '').trim().toLowerCase();
+      if (!q) return;
+      const isNumeric = /^\d+$/.test(q);
+      const qNum = isNumeric ? String(Number(q)) : null;
+
+      const found =
+        productos.find((p) => String(p.codigo_barras ?? '').trim().toLowerCase() === q) ||
+        productos.find((p) => {
+          const plu = String(p.plu ?? '').trim().toLowerCase();
+          return (
+            Boolean(plu) &&
+            (plu === q || (isNumeric && /^\d+$/.test(plu) && String(Number(plu)) === qNum))
+          );
+        }) ||
+        productos.find((p) => String(p.sku ?? '').trim().toLowerCase() === q) ||
+        productos.find((p) => String(p.numero_parte ?? '').trim().toLowerCase() === q);
+
+      if (found) {
+        agregarAlCarrito(found);
+        mostrarToast(`Escaneado: ${found.nombre}`);
+      } else {
+        setError(`Código "${code}" no encontrado en el catálogo.`);
+      }
+    },
+    [productos, agregarAlCarrito, mostrarToast]
+  );
+
+  useBarcodeScanner(handleBarcodeScan, { enabled: !showHistorial && !modalEquivProd });
+
+  // Guardar ticket en espera (F8)
+  const handleGuardarEnEspera = useCallback(() => {
+    if (carrito.length === 0) {
+      mostrarToast('No hay artículos en el ticket para guardar en espera');
+      return;
+    }
+    setTicketsEnEspera((prev) => [
+      ...prev,
+      {
+        id: Date.now(),
+        numero: ticketNumero,
+        items: carrito,
+        metodoPago,
+        total: totalVenta,
+        hora: new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }),
+      },
+    ]);
+    setCarrito([]);
+    setMetodoPago('1');
+    setTicketNumero((n) => n + 1);
+    mostrarToast(`Ticket Venta ${ticketNumero} guardado en espera`);
+  }, [carrito, ticketNumero, metodoPago, totalVenta, mostrarToast]);
+
+  const handleRecuperarTicket = (ticket) => {
+    if (carrito.length > 0) {
+      setTicketsEnEspera((prev) => [
+        ...prev.filter((t) => t.id !== ticket.id),
+        {
+          id: Date.now(),
+          numero: ticketNumero,
+          items: carrito,
+          metodoPago,
+          total: totalVenta,
+          hora: new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+    } else {
+      setTicketsEnEspera((prev) => prev.filter((t) => t.id !== ticket.id));
+    }
+    setTicketNumero(ticket.numero);
+    setCarrito(ticket.items);
+    setMetodoPago(ticket.metodoPago || '1');
+    mostrarToast(`Ticket Venta ${ticket.numero} retomado`);
+  };
+
+  const handleCobrarVenta = useCallback(async () => {
+    if (carrito.length === 0 || submitting) return;
 
     try {
       setSubmitting(true);
@@ -202,7 +392,7 @@ export default function Ventas() {
       const payload = {
         idUsuarios: null,
         metodo_pago: Number(metodoPago),
-        total: subtotalVenta,
+        total: totalVenta,
         productos: carrito.map((p) => ({
           idproductos: p.idproductos,
           cantidad: p.cantidad,
@@ -214,14 +404,38 @@ export default function Ventas() {
       await createVenta(payload);
       setCarrito([]);
       setMetodoPago('1');
-      mostrarToast('Venta registrada correctamente');
+      setTicketNumero((n) => n + 1);
+      mostrarToast('Venta cobrada y registrada correctamente');
       await loadData();
     } catch (err) {
       setError(err.message || 'No se pudo completar la venta');
     } finally {
       setSubmitting(false);
     }
-  };
+  }, [carrito, submitting, metodoPago, totalVenta, mostrarToast]);
+
+  // Atajos de teclado POS: Ctrl+K, F8, F9
+  useEffect(() => {
+    const handleShortcuts = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+      if (e.key === 'F8') {
+        e.preventDefault();
+        handleGuardarEnEspera();
+        return;
+      }
+      if (e.key === 'F9') {
+        e.preventDefault();
+        handleCobrarVenta();
+      }
+    };
+    window.addEventListener('keydown', handleShortcuts);
+    return () => window.removeEventListener('keydown', handleShortcuts);
+  }, [handleGuardarEnEspera, handleCobrarVenta]);
 
   // Estadísticas y filtro del historial
   const totalHistorico = useMemo(
@@ -261,34 +475,73 @@ export default function Ventas() {
     return found ? found.label : 'Otro';
   };
 
+  const hayFiltros = Boolean(
+    busquedaProd || marcaFiltro || almacenFiltro || categoriaFiltro || stockFiltro
+  );
+
+  const limpiarFiltros = () => {
+    setBusquedaProd('');
+    setMarcaFiltro('');
+    setAlmacenFiltro('');
+    setCategoriaFiltro('');
+    setStockFiltro('');
+    setLimiteVisible(50);
+  };
+
   return (
     <AdminLayout activeTab="ventas">
-      <div className="space-y-5">
-        {/* Encabezado */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="px-4 sm:px-6 py-5 w-full text-left space-y-4">
+        {/* Encabezado limpio y formal */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-[#101C3D] tracking-tight">Punto de venta</h1>
-            <p className="text-sm text-slate-500 mt-0.5">
-              Busca productos, prepara la venta y cobra en un solo lugar.
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-xl sm:text-2xl font-bold text-[#101C3D] tracking-tight">
+                Punto de venta
+              </h1>
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-slate-200 bg-white text-slate-600 text-[11px] font-medium">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                Escáner USB
+              </span>
+            </div>
+            <p className="text-slate-500 text-xs mt-0.5">
+              Mostrador de refacciones · Búsqueda por PLU, código de barras o descripción.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowHistorial(true)}
-            className="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-[#101C3D] border border-slate-200 px-4 py-2.5 rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
-          >
-            Ver historial de ventas
-          </button>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {ticketsEnEspera.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {ticketsEnEspera.map((tk) => (
+                  <button
+                    key={tk.id}
+                    type="button"
+                    onClick={() => handleRecuperarTicket(tk)}
+                    className="px-2.5 py-1.5 rounded-md bg-[#EEF4FF] border border-[#BFDBFE] text-[#1D64F2] hover:bg-blue-100/70 text-xs font-semibold transition-colors cursor-pointer"
+                    title={`Retomar Venta ${tk.numero} (${tk.hora})`}
+                  >
+                    En espera #{tk.numero} · ${formatMoney(tk.total)}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowHistorial(true)}
+              className="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-[#101C3D] border border-slate-200 px-3.5 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer"
+            >
+              Ver historial de ventas
+            </button>
+          </div>
         </div>
 
         {/* Toast & Error */}
         {toast && (
-          <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 px-4 py-3 rounded-xl text-sm font-medium">
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 px-3.5 py-2 rounded-md text-xs font-medium">
             {toast}
           </div>
         )}
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm font-medium flex items-center justify-between">
+          <div className="bg-red-50 border border-red-200 text-red-700 px-3.5 py-2 rounded-md text-xs font-medium flex items-center justify-between">
             <span>{error}</span>
             <button
               type="button"
@@ -300,318 +553,482 @@ export default function Ventas() {
           </div>
         )}
 
-        {/* Layout POS 2 columnas */}
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-5 items-start">
-          {/* Columna izquierda: Catálogo de Productos */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs min-h-[560px] flex flex-col">
-            <div>
-              <h2 className="text-base font-bold text-[#101C3D]">Productos</h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Selecciona los artículos para añadirlos a la venta.
-              </p>
-            </div>
-
-            {/* Buscador */}
-            <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-slate-200 px-3.5 py-2.5 bg-white focus-within:ring-2 focus-within:ring-[#1D64F2]/20 focus-within:border-[#1D64F2]">
-              <svg
-                className="w-4 h-4 text-slate-400 shrink-0"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={2}
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z"
-                />
-              </svg>
-              <input
-                type="text"
-                value={busquedaProd}
-                onChange={(e) => setBusquedaProd(e.target.value)}
-                placeholder="Buscar producto por nombre o SKU..."
-                className="w-full text-sm text-slate-700 placeholder-slate-400 outline-none bg-transparent"
-              />
-              {busquedaProd && (
-                <button
-                  type="button"
-                  onClick={() => setBusquedaProd('')}
-                  className="text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
+        {/* Contenedor único integrado (sin tarjetas flotantes separadas ni bordes curvos) */}
+        <div className="bg-white border border-slate-200 rounded-md overflow-hidden grid grid-cols-1 xl:grid-cols-[1fr_340px]">
+          {/* PANEL IZQUIERDO: Buscador + Filtros + Tabla de catálogo + Barra detalle inferior */}
+          <div className="flex flex-col min-w-0">
+            {/* Buscador + Filtros */}
+            <div className="p-3.5 border-b border-slate-200 bg-[#F8FAFC]/70 space-y-2.5">
+              <div className="flex items-center gap-2 rounded-md border border-slate-200 focus-within:border-[#1D64F2] focus-within:ring-1 focus-within:ring-[#1D64F2] px-3 py-2 bg-white transition-all">
+                <svg
+                  className="w-4 h-4 text-slate-400 shrink-0"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
                 >
-                  ✕
-                </button>
-              )}
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z"
+                  />
+                </svg>
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={busquedaProd}
+                  onChange={(e) => {
+                    setBusquedaProd(e.target.value);
+                    setLimiteVisible(50);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && busquedaProd.trim()) {
+                      e.preventDefault();
+                      if (productosFiltrados.length === 1) {
+                        agregarAlCarrito(productosFiltrados[0]);
+                        mostrarToast(`Agregado: ${productosFiltrados[0].nombre}`);
+                        setBusquedaProd('');
+                      } else {
+                        handleBarcodeScan(busquedaProd.trim());
+                        setBusquedaProd('');
+                      }
+                    }
+                  }}
+                  placeholder="Buscar por PLU, código de barras, SKU, núm. parte o descripción..."
+                  className="w-full text-xs sm:text-sm text-slate-800 placeholder-slate-400 outline-none bg-transparent"
+                />
+                {busquedaProd ? (
+                  <button
+                    type="button"
+                    onClick={() => setBusquedaProd('')}
+                    className="text-xs text-slate-400 hover:text-slate-600 px-1 cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                ) : (
+                  <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-400 shrink-0">
+                    Ctrl K
+                  </kbd>
+                )}
+              </div>
+
+              {/* Fila de filtros compactos */}
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={marcaFiltro}
+                  onChange={(e) => {
+                    setMarcaFiltro(e.target.value);
+                    setLimiteVisible(50);
+                  }}
+                  className="px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-700 font-medium outline-none focus:border-[#1D64F2] cursor-pointer max-w-[155px]"
+                >
+                  <option value="">Marca: Todas</option>
+                  {marcas.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={almacenFiltro}
+                  onChange={(e) => {
+                    setAlmacenFiltro(e.target.value);
+                    setLimiteVisible(50);
+                  }}
+                  className="px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-700 font-medium outline-none focus:border-[#1D64F2] cursor-pointer max-w-[155px]"
+                >
+                  <option value="">Almacén: Todos</option>
+                  {almacenes.map((a) => (
+                    <option key={a} value={a}>
+                      {a}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={categoriaFiltro}
+                  onChange={(e) => {
+                    setCategoriaFiltro(e.target.value);
+                    setLimiteVisible(50);
+                  }}
+                  className="px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-700 font-medium outline-none focus:border-[#1D64F2] cursor-pointer max-w-[175px]"
+                >
+                  <option value="">Categoría: Todas</option>
+                  {categorias.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={stockFiltro}
+                  onChange={(e) => {
+                    setStockFiltro(e.target.value);
+                    setLimiteVisible(50);
+                  }}
+                  className="px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-700 font-medium outline-none focus:border-[#1D64F2] cursor-pointer"
+                >
+                  <option value="">Stock: Todos</option>
+                  <option value="con_stock">Con stock</option>
+                  <option value="bajo_stock">Stock bajo</option>
+                  <option value="sin_stock">Agotados</option>
+                </select>
+
+                {hayFiltros && (
+                  <button
+                    type="button"
+                    onClick={limpiarFiltros}
+                    className="px-2 py-1 rounded text-xs font-semibold text-[#1D64F2] hover:bg-[#EEF4FF] transition-colors cursor-pointer"
+                  >
+                    Limpiar
+                  </button>
+                )}
+
+                <span className="ml-auto text-[11px] font-medium text-slate-400">
+                  {productosFiltrados.length.toLocaleString()} productos
+                </span>
+              </div>
             </div>
 
-            {/* Filtro de categorías */}
-            <div className="mt-3">
-              <select
-                value={categoriaFiltro}
-                onChange={(e) => setCategoriaFiltro(e.target.value)}
-                className="px-3.5 py-2 rounded-xl bg-[#F0F5FF] text-xs font-semibold text-[#101C3D] border border-transparent focus:border-[#BFDBFE] outline-none cursor-pointer"
-              >
-                <option value="">Todas las categorías</option>
-                {categorias.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="border-t border-slate-100 my-5" />
-
-            {/* Lista / Grid de productos o Estado Vacío */}
+            {/* Tabla formal sin desbordamiento */}
             {loading ? (
-              <div className="flex-1 flex items-center justify-center text-sm text-slate-400">
+              <div className="p-12 text-center text-sm text-slate-400">
                 Cargando catálogo de productos...
               </div>
             ) : productosFiltrados.length === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center py-12 text-center">
-                <div className="w-14 h-14 rounded-full bg-[#F0F5FF] text-[#1D64F2] flex items-center justify-center">
-                  <svg
-                    className="w-6 h-6"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z"
-                    />
-                  </svg>
-                </div>
-                <h3 className="text-sm font-bold text-[#101C3D] mt-4">
+              <div className="p-12 text-center">
+                <p className="text-sm font-bold text-[#101C3D]">
                   {productos.length === 0
-                    ? 'No hay productos disponibles'
-                    : 'No se encontraron productos'}
-                </h3>
-                <p className="text-xs text-slate-400 mt-1 max-w-xs">
-                  {productos.length === 0
-                    ? 'Agrega productos al inventario para comenzar a vender.'
-                    : 'Intenta con otro término de búsqueda o cambia la categoría.'}
+                    ? 'No hay productos registrados'
+                    : 'No se encontraron productos con ese criterio'}
                 </p>
-                {productos.length === 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => navigate('/admin/productos')}
-                    className="mt-5 px-5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-[#101C3D] transition-colors cursor-pointer"
-                  >
-                    Ir a productos
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBusquedaProd('');
-                      setCategoriaFiltro('');
-                    }}
-                    className="mt-5 px-5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-[#101C3D] transition-colors cursor-pointer"
-                  >
-                    Limpiar filtros
-                  </button>
-                )}
+                <p className="text-xs text-slate-400 mt-1">
+                  {productos.length === 0
+                    ? 'Registra productos en el inventario para empezar a vender.'
+                    : 'Prueba con otro PLU, código de barras o limpia los filtros.'}
+                </p>
+                <div className="mt-4">
+                  {productos.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => navigate('/admin/productos')}
+                      className="px-3.5 py-1.5 rounded-md border border-slate-200 text-xs font-semibold text-[#101C3D] hover:bg-slate-50 cursor-pointer"
+                    >
+                      Ir a productos
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={limpiarFiltros}
+                      className="px-3.5 py-1.5 rounded-md border border-slate-200 text-xs font-semibold text-[#101C3D] hover:bg-slate-50 cursor-pointer"
+                    >
+                      Limpiar filtros
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
-              <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                {productosFiltrados.slice(0, limiteVisible).map((p) => {
-                  const pId = p.idproductos ?? p.idProductos;
-                  const precio = getPrecioProducto(p);
-                  const stock = Number(p.stock_actual ?? 0);
-                  const enCarrito = carrito.find((item) => item.idproductos === pId);
-                  const sinStock = stock <= 0;
-                  const equivs = p.grupo_equivalencia_id
-                    ? (equivalentesPorGrupo.get(p.grupo_equivalencia_id) || []).filter(
-                        (other) => Number(other.idproductos ?? other.idProductos) !== Number(pId)
-                      )
-                    : [];
-                  const tieneEquivEnStock = equivs.some((e) => Number(e.stock_actual ?? 0) > 0);
+              <>
+                <div className="overflow-x-auto max-h-[480px] overflow-y-auto flex-1">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="sticky top-0 z-10 bg-[#F8FAFC] border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      <tr>
+                        <th className="py-2.5 px-3">Código / PLU</th>
+                        <th className="py-2.5 px-2.5">Descripción</th>
+                        <th className="py-2.5 px-2.5">Marca / Almacén</th>
+                        <th className="py-2.5 px-2.5 text-center">Stock</th>
+                        <th className="py-2.5 px-2.5 text-right">Precio</th>
+                        <th className="py-2.5 px-3 text-right">Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {productosFiltrados.slice(0, limiteVisible).map((p) => {
+                        const pId = getProdId(p);
+                        const precio = getPrecioProducto(p);
+                        const stock = Number(p.stock_actual ?? 0);
+                        const minStock = Number(p.stock_minimo ?? 3);
+                        const sinStock = stock <= 0;
+                        const bajoStock = !sinStock && stock <= Math.max(2, minStock);
+                        const isSelected = selectedProd && Number(getProdId(selectedProd)) === Number(pId);
+                        const enCarrito = carrito.find((item) => item.idproductos === pId);
+                        const equivs = getEquivalentes(p);
 
-                  return (
-                    <button
-                      key={pId}
-                      type="button"
-                      disabled={sinStock}
-                      onClick={() => agregarAlCarrito(p)}
-                      className={`text-left p-4 rounded-xl border transition-all flex flex-col justify-between gap-3 ${
-                        sinStock
-                          ? 'bg-slate-50 border-slate-200/70 opacity-60 cursor-not-allowed'
-                          : enCarrito
-                          ? 'bg-[#F0F5FF] border-[#BFDBFE] cursor-pointer'
-                          : 'bg-white border-slate-200/80 hover:border-[#1D64F2]/50 hover:shadow-xs cursor-pointer'
-                      }`}
-                    >
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-sm font-bold text-[#101C3D] leading-snug line-clamp-2">
-                            {p.nombre}
-                          </span>
-                          {enCarrito && (
-                            <span className="shrink-0 px-2 py-0.5 rounded-full bg-[#1D64F2] text-white text-[10px] font-bold">
-                              x{enCarrito.cantidad}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-400 mt-1 truncate">
-                          {p.sku ? `SKU: ${p.sku}` : 'Sin SKU'}
-                          {p.numero_parte ? ` · P/N: ${p.numero_parte}` : ''}
-                          {p.marca ? ` · ${p.marca}` : ''}
-                        </div>
-                        {equivs.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1">
-                            <span className="inline-block px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold">
-                              ⇄ {equivs.length} equiv.
-                            </span>
-                            {sinStock && tieneEquivEnStock && (
-                              <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
-                                Marca alterna en stock
+                        return (
+                          <tr
+                            key={pId}
+                            onClick={() => setSelectedProdId(pId)}
+                            onDoubleClick={() => {
+                              if (!sinStock) agregarAlCarrito(p);
+                            }}
+                            className={`transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#F0F5FF]/80 border-l-2 border-l-[#1D64F2]'
+                                : 'hover:bg-slate-50 border-l-2 border-l-transparent'
+                            }`}
+                          >
+                            <td className="py-2.5 px-3 whitespace-nowrap align-top">
+                              <div className="font-semibold text-[#1D64F2]">
+                                {p.numero_parte || p.sku || `#${pId}`}
+                              </div>
+                              <div className="mt-0.5 flex items-center gap-1">
+                                {p.plu && (
+                                  <span className="px-1.5 py-0.2 rounded bg-amber-50 border border-amber-200/80 text-amber-800 text-[10px] font-semibold">
+                                    PLU: {p.plu}
+                                  </span>
+                                )}
+                                {!p.plu && p.codigo_barras && (
+                                  <span className="text-[10px] text-slate-400 font-mono truncate max-w-[100px]">
+                                    {p.codigo_barras}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-2.5 align-top">
+                              <div className="font-semibold text-[#101C3D] leading-snug">
+                                {p.nombre}
+                              </div>
+                              {p.categoria && (
+                                <div className="text-[10px] text-slate-400 mt-0.5 truncate max-w-[240px]">
+                                  {p.categoria}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-2.5 px-2.5 whitespace-nowrap align-top">
+                              <div className="font-medium text-slate-700">{p.marca || '—'}</div>
+                              <div className="text-[10px] text-slate-400 mt-0.5">
+                                {p.ubicacion_almacen || 'Tienda'}
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-2.5 text-center whitespace-nowrap align-top">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                  sinStock
+                                    ? 'bg-red-50 text-red-600 border border-red-200/70'
+                                    : bajoStock
+                                    ? 'bg-amber-50 text-amber-700 border border-amber-200/70'
+                                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                                }`}
+                              >
+                                {sinStock ? 'Agotado' : `${stock}`}
                               </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
+                            </td>
 
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                        <span className="text-sm font-bold text-[#1D64F2]">
-                          ${precio.toLocaleString()} MXN
-                        </span>
-                        <span
-                          className={`text-[11px] font-semibold ${
-                            sinStock
-                              ? 'text-red-500'
-                              : stock <= Number(p.stock_minimo ?? 5)
-                              ? 'text-amber-600'
-                              : 'text-emerald-600'
-                          }`}
-                        >
-                          {sinStock ? 'Sin stock' : `Stock: ${stock}`}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-              {productosFiltrados.length > limiteVisible && (
-                <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs text-slate-500">
-                  <span>
-                    Mostrando {limiteVisible} de {productosFiltrados.length.toLocaleString()} productos
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setLimiteVisible((n) => n + 60)}
-                    className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 font-semibold text-[#101C3D] cursor-pointer"
-                  >
-                    Mostrar más
-                  </button>
+                            <td className="py-2.5 px-2.5 text-right whitespace-nowrap align-top">
+                              <div className="font-bold text-[#101C3D] tabular-nums">
+                                ${formatMoney(precio)}
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap align-top">
+                              <div className="inline-flex items-center gap-1.5">
+                                {equivs.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setModalEquivProd(p);
+                                    }}
+                                    className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-600 cursor-pointer"
+                                  >
+                                    Equiv. ({equivs.length})
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={sinStock}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    agregarAlCarrito(p);
+                                  }}
+                                  className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors ${
+                                    sinStock
+                                      ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                                      : enCarrito
+                                      ? 'bg-[#1D64F2] text-white hover:bg-blue-700 cursor-pointer'
+                                      : 'border border-slate-200 bg-white text-[#101C3D] hover:border-[#1D64F2] hover:text-[#1D64F2] cursor-pointer'
+                                  }`}
+                                >
+                                  {enCarrito ? `+1 (x${enCarrito.cantidad})` : '+ Agregar'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
-              )}
-              </div>
+
+                {productosFiltrados.length > limiteVisible && (
+                  <div className="px-3.5 py-2 border-t border-slate-200 bg-[#F8FAFC] flex items-center justify-between text-xs text-slate-500">
+                    <span>
+                      Mostrando {limiteVisible} de {productosFiltrados.length.toLocaleString()} productos
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setLimiteVisible((n) => n + 50)}
+                      className="px-3 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 font-semibold text-[#101C3D] cursor-pointer"
+                    >
+                      Mostrar más
+                    </button>
+                  </div>
+                )}
+
+                {/* Barra de detalle inferior del producto seleccionado */}
+                {selectedProd && (
+                  <div className="px-3.5 py-2.5 border-t border-slate-200 bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                        <span className="font-bold text-[#101C3D]">
+                          {selectedProd.numero_parte || selectedProd.sku || `#${getProdId(selectedProd)}`}
+                        </span>
+                        <span className="text-slate-600 truncate">— {selectedProd.nombre}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2">
+                        {selectedProd.plu && <span>PLU: {selectedProd.plu}</span>}
+                        {selectedProd.codigo_barras && (
+                          <span>| Barras: {selectedProd.codigo_barras}</span>
+                        )}
+                        {selectedProd.clave_sat && <span>| SAT: {selectedProd.clave_sat}</span>}
+                        <span>| Almacén: {selectedProd.ubicacion_almacen || 'Tienda'}</span>
+                      </div>
+                      {getEquivalentes(selectedProd).length > 0 && (
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            Equivalentes:
+                          </span>
+                          {getEquivalentes(selectedProd).map((eq) => {
+                            const eqStock = Number(eq.stock_actual ?? 0);
+                            return (
+                              <button
+                                key={getProdId(eq)}
+                                type="button"
+                                disabled={eqStock <= 0}
+                                onClick={() => agregarAlCarrito(eq)}
+                                className={`px-2 py-0.5 rounded border text-[11px] font-medium transition-colors ${
+                                  eqStock > 0
+                                    ? 'bg-white border-slate-300 text-[#101C3D] hover:border-[#1D64F2] hover:text-[#1D64F2] cursor-pointer'
+                                    : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                                }`}
+                              >
+                                {eq.marca || 'Alterna'} {eq.numero_parte || eq.sku} ({eqStock})
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={Number(selectedProd.stock_actual ?? 0) <= 0}
+                      onClick={() => agregarAlCarrito(selectedProd)}
+                      className="shrink-0 px-3 py-1.5 rounded-md bg-[#101C3D] hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      + Añadir al ticket
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
 
-          {/* Columna derecha: Venta actual */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs min-h-[560px] flex flex-col justify-between">
-            <div className="flex flex-col flex-1">
-              {/* Header Venta actual */}
-              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                <h2 className="text-base font-bold text-[#101C3D]">Venta actual</h2>
-                <span className="px-2.5 py-1 rounded-full bg-[#F0F5FF] text-[#1D64F2] text-[10px] font-bold uppercase tracking-wider">
-                  {totalArticulos} {totalArticulos === 1 ? 'ARTÍCULO' : 'ARTÍCULOS'}
-                </span>
+          {/* PANEL DERECHO: TICKET ACTUAL integrado con divisor vertical de 1px */}
+          <div className="border-t xl:border-t-0 xl:border-l border-slate-200 bg-white flex flex-col">
+            {/* Header Ticket limpio y formal */}
+            <div className="px-4 py-3 border-b border-slate-200 bg-[#F8FAFC] flex items-center justify-between">
+              <div>
+                <h2 className="text-xs font-bold uppercase tracking-wider text-[#101C3D]">
+                  Ticket actual — Venta #{ticketNumero}
+                </h2>
               </div>
+              <span className="px-2 py-0.5 rounded bg-[#EEF4FF] text-[#1D64F2] text-[11px] font-bold">
+                {totalArticulos} {totalArticulos === 1 ? 'pza' : 'pzas'}
+              </span>
+            </div>
 
-              {/* Lista de artículos o vacío */}
-              <div className="flex-1 py-5 flex flex-col justify-center">
-                {carrito.length === 0 ? (
-                  <div className="text-center py-6">
-                    <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
-                      <svg
-                        className="w-5 h-5"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        strokeWidth={1.8}
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z"
-                        />
-                      </svg>
-                    </div>
-                    <p className="text-sm font-bold text-[#101C3D] mt-3">Tu venta está vacía</p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      Selecciona productos del catálogo para añadirlos.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-0.5 self-stretch">
-                    {carrito.map((item) => (
-                      <div
-                        key={item.idproductos}
-                        className="p-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] flex items-center justify-between gap-2"
-                      >
+            {/* Lista numerada de artículos */}
+            <div className="p-3.5 flex-1 min-h-[260px] max-h-[360px] overflow-y-auto">
+              {carrito.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center py-10">
+                  <p className="text-xs font-bold text-[#101C3D]">Ticket sin artículos</p>
+                  <p className="text-[11px] text-slate-400 mt-1 max-w-[220px]">
+                    Escanea un código de barras o selecciona una refacción del catálogo.
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {carrito.map((item, idx) => (
+                    <div key={item.idproductos} className="py-2.5 first:pt-0 last:pb-0">
+                      <div className="flex items-start gap-2">
+                        <span className="w-5 h-5 rounded bg-[#EEF4FF] text-[#1D64F2] text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                          {idx + 1}
+                        </span>
                         <div className="min-w-0 flex-1">
-                          <div className="text-xs font-bold text-[#101C3D] truncate">
-                            {item.nombre}
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-semibold text-[#101C3D] leading-snug">
+                              {item.codigo} - {item.nombre}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => eliminarDelCarrito(item.idproductos)}
+                              className="text-slate-300 hover:text-red-500 text-xs shrink-0 cursor-pointer"
+                              title="Quitar"
+                            >
+                              ✕
+                            </button>
                           </div>
-                          <div className="text-[11px] text-slate-400 mt-0.5">
-                            ${item.precio_venta.toLocaleString()} c/u
+
+                          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  actualizarCantidad(item.idproductos, item.cantidad - 1)
+                                }
+                                className="w-5 h-5 rounded border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-bold flex items-center justify-center cursor-pointer"
+                              >
+                                -
+                              </button>
+                              <span className="font-bold text-[#101C3D] min-w-[18px] text-center">
+                                {item.cantidad}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  actualizarCantidad(item.idproductos, item.cantidad + 1)
+                                }
+                                className="w-5 h-5 rounded border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-bold flex items-center justify-center cursor-pointer"
+                              >
+                                +
+                              </button>
+                              <span className="text-slate-300 mx-1">×</span>
+                              <span>${formatMoney(item.precio_venta)}</span>
+                            </div>
+                            <span className="font-bold text-[#101C3D] tabular-nums">
+                              ${formatMoney(item.subtotal)}
+                            </span>
                           </div>
                         </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => actualizarCantidad(item.idproductos, item.cantidad - 1)}
-                            className="w-6 h-6 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 text-xs font-bold flex items-center justify-center cursor-pointer"
-                          >
-                            -
-                          </button>
-                          <span className="w-6 text-center text-xs font-bold text-[#101C3D]">
-                            {item.cantidad}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => actualizarCantidad(item.idproductos, item.cantidad + 1)}
-                            className="w-6 h-6 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 text-xs font-bold flex items-center justify-center cursor-pointer"
-                          >
-                            +
-                          </button>
-                        </div>
-
-                        <div className="text-right shrink-0 w-16">
-                          <div className="text-xs font-bold text-[#101C3D]">
-                            ${item.subtotal.toLocaleString()}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => eliminarDelCarrito(item.idproductos)}
-                          className="text-slate-400 hover:text-red-500 text-xs px-1 cursor-pointer"
-                          title="Quitar artículo"
-                        >
-                          ✕
-                        </button>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Zona de pago y cobro */}
-            <div className="pt-4 border-t border-slate-100 space-y-4">
+            <div className="p-3.5 border-t border-slate-200 bg-[#F8FAFC] space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-2">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
                   Método de pago
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-1.5">
                   {METODOS_PAGO.map((m) => {
                     const active = metodoPago === m.id;
                     return (
@@ -619,9 +1036,9 @@ export default function Ventas() {
                         key={m.id}
                         type="button"
                         onClick={() => setMetodoPago(m.id)}
-                        className={`py-2 px-2 rounded-xl border text-xs transition-colors cursor-pointer ${
+                        className={`py-1.5 px-2 rounded-md border text-xs transition-colors cursor-pointer ${
                           active
-                            ? 'bg-[#F0F5FF] border-[#BFDBFE] text-[#101C3D] font-semibold'
+                            ? 'bg-[#EEF4FF] border-[#1D64F2] text-[#1D64F2] font-semibold'
                             : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 font-medium'
                         }`}
                       >
@@ -632,44 +1049,142 @@ export default function Ventas() {
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-100 space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500">Subtotal</span>
-                  <span className="font-semibold text-[#101C3D]">
-                    ${subtotalVenta.toLocaleString()}
+              <div className="border-t border-slate-200 pt-2.5 space-y-1 text-xs">
+                <div className="flex justify-between text-slate-500">
+                  <span>Subtotal</span>
+                  <span className="font-medium text-slate-700 tabular-nums">
+                    ${formatMoney(subtotalSinIva)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-[#101C3D]">Total a cobrar</span>
-                  <span className="text-lg font-bold text-[#1D64F2]">
-                    ${subtotalVenta.toLocaleString()} MXN
+                <div className="flex justify-between text-slate-500">
+                  <span>IVA (16% incluido)</span>
+                  <span className="font-medium text-slate-700 tabular-nums">
+                    ${formatMoney(ivaIncluido)}
+                  </span>
+                </div>
+                <div className="pt-2 mt-1 border-t border-slate-200 flex items-baseline justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#101C3D]">
+                    Total
+                  </span>
+                  <span className="text-lg font-extrabold text-[#101C3D] tabular-nums">
+                    ${formatMoney(totalVenta)}{' '}
+                    <span className="text-[11px] font-semibold text-slate-500">MXN</span>
                   </span>
                 </div>
               </div>
 
-              <div>
+              <div className="space-y-1.5 pt-1">
+                <button
+                  type="button"
+                  disabled={carrito.length === 0}
+                  onClick={handleGuardarEnEspera}
+                  className="w-full py-2 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed text-[#101C3D] text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-500">
+                    F8
+                  </kbd>
+                  <span>Guardar en espera</span>
+                </button>
+
                 <button
                   type="button"
                   disabled={carrito.length === 0 || submitting}
                   onClick={handleCobrarVenta}
-                  className={`w-full py-3 rounded-xl text-sm font-semibold transition-colors ${
+                  className={`w-full py-2.5 px-3 rounded-md text-xs sm:text-sm font-bold transition-colors flex items-center justify-center gap-2 ${
                     carrito.length === 0 || submitting
-                      ? 'bg-slate-200/80 text-slate-400 cursor-not-allowed'
-                      : 'bg-[#1D64F2] hover:bg-blue-700 text-white shadow-sm cursor-pointer'
+                      ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'bg-[#1D64F2] hover:bg-blue-700 text-white cursor-pointer'
                   }`}
                 >
-                  {submitting ? 'Procesando cobro...' : 'Cobrar venta'}
+                  <kbd
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      carrito.length === 0 || submitting
+                        ? 'bg-slate-300/70 text-slate-500'
+                        : 'bg-white/20 text-white'
+                    }`}
+                  >
+                    F9
+                  </kbd>
+                  <span>
+                    {submitting
+                      ? 'Procesando cobro...'
+                      : `Cobrar $${formatMoney(totalVenta)} MXN`}
+                  </span>
                 </button>
-                {carrito.length === 0 && (
-                  <p className="text-[11px] text-slate-400 text-center mt-2">
-                    Agrega productos para habilitar el cobro.
-                  </p>
-                )}
               </div>
             </div>
           </div>
         </div>
       </div>
+
+      {/* Modal rápido de Equivalentes */}
+      {modalEquivProd && (
+        <div className="fixed inset-0 bg-black/45 z-[105] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden border border-slate-200">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-[#101C3D]">
+                  Equivalentes de {modalEquivProd.numero_parte || modalEquivProd.sku}
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5 truncate max-w-sm">
+                  {modalEquivProd.nombre}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalEquivProd(null)}
+                className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 divide-y divide-slate-100 max-h-[60vh] overflow-y-auto">
+              {getEquivalentes(modalEquivProd).map((eq) => {
+                const eqStock = Number(eq.stock_actual ?? 0);
+                return (
+                  <div
+                    key={getProdId(eq)}
+                    className="py-3 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-[#101C3D] truncate">{eq.nombre}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {eq.marca || 'Marca alterna'} · P/N: {eq.numero_parte || eq.sku || '—'} ·{' '}
+                        {eq.ubicacion_almacen || 'Tienda'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <div className="text-right">
+                        <div className="font-bold text-[#101C3D]">
+                          ${formatMoney(getPrecioProducto(eq))}
+                        </div>
+                        <div
+                          className={`text-[10px] font-bold ${
+                            eqStock > 0 ? 'text-emerald-600' : 'text-red-500'
+                          }`}
+                        >
+                          {eqStock > 0 ? `${eqStock} disp.` : 'Agotado'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={eqStock <= 0}
+                        onClick={() => {
+                          agregarAlCarrito(eq);
+                          setModalEquivProd(null);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1D64F2] hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        + Agregar
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Historial de ventas */}
       {showHistorial && (
@@ -692,7 +1207,6 @@ export default function Ventas() {
             </div>
 
             <div className="p-6 overflow-y-auto space-y-5">
-              {/* KPIs rápidos */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="rounded-xl border border-slate-200/80 p-4">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -722,7 +1236,6 @@ export default function Ventas() {
                 </div>
               </div>
 
-              {/* Buscador historial */}
               <div className="flex items-center gap-2 rounded-xl border border-slate-200 px-3.5 py-2 max-w-md">
                 <svg
                   className="w-4 h-4 text-slate-400 shrink-0"
@@ -746,7 +1259,6 @@ export default function Ventas() {
                 />
               </div>
 
-              {/* Tabla de ventas */}
               <div className="overflow-x-auto rounded-xl border border-slate-200/80">
                 <table className="w-full text-left border-collapse">
                   <thead>
@@ -768,24 +1280,17 @@ export default function Ventas() {
                       </tr>
                     ) : (
                       ventasFiltradas.map((v) => (
-                        <tr key={v.id} className="hover:bg-slate-50/60">
+                        <tr key={v.id} className="hover:bg-slate-50/70">
                           <td className="px-4 py-3 font-bold text-[#101C3D]">#{v.id}</td>
-                          <td className="px-4 py-3">
-                            <div className="font-semibold text-[#101C3D]">
-                              {v.cliente || 'Público general'}
-                            </div>
-                            {v.cliente_correo && (
-                              <div className="text-[11px] text-slate-400">{v.cliente_correo}</div>
-                            )}
-                          </td>
+                          <td className="px-4 py-3 text-slate-700">{v.cliente || 'Mostrador'}</td>
                           <td className="px-4 py-3 text-slate-600 max-w-xs truncate">
-                            {v.producto_nombre || '—'}
+                            {v.producto_nombre || 'Artículos varios'}
                           </td>
                           <td className="px-4 py-3 text-slate-500 whitespace-nowrap">
                             {formatFecha(v.fecha)}
                           </td>
                           <td className="px-4 py-3">
-                            <span className="px-2.5 py-1 rounded-full bg-[#F0F5FF] text-[#1D64F2] text-[10px] font-bold uppercase">
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-medium">
                               {getMetodoPagoLabel(v.metodo_pago)}
                             </span>
                           </td>
