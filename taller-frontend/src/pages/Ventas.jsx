@@ -32,10 +32,13 @@ export default function Ventas() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
-  // Selección de cliente de crédito al elegir método "Crédito"
+  // Selección de cliente de crédito y descuento al elegir método "Crédito"
   const [clienteCreditoSeleccionado, setClienteCreditoSeleccionado] = useState(null);
+  const [descuentoPorcentaje, setDescuentoPorcentaje] = useState(0);
   const [showModalClienteCredito, setShowModalClienteCredito] = useState(false);
   const [busquedaClienteCredito, setBusquedaClienteCredito] = useState('');
+  const [draftClienteCredito, setDraftClienteCredito] = useState(null);
+  const [draftDescuento, setDraftDescuento] = useState('0');
 
   // Filtros POS
   const [busquedaProd, setBusquedaProd] = useState('');
@@ -234,15 +237,30 @@ export default function Ventas() {
     return productosFiltrados[0] || null;
   }, [productos, productosFiltrados, selectedProdId]);
 
-  // Totales del ticket (precios ya incluyen IVA; se desglosa informativamente)
+  // Totales del ticket (precios ya incluyen IVA; aplica descuento de cliente cuando es Crédito)
   const totalArticulos = useMemo(
     () => carrito.reduce((acc, item) => acc + Number(item.cantidad || 0), 0),
     [carrito]
   );
 
-  const totalVenta = useMemo(
+  const totalBruto = useMemo(
     () => carrito.reduce((acc, item) => acc + Number(item.subtotal || 0), 0),
     [carrito]
+  );
+
+  const descuentoActivo = useMemo(
+    () => (metodoPago === '3' ? Math.min(100, Math.max(0, Number(descuentoPorcentaje || 0))) : 0),
+    [metodoPago, descuentoPorcentaje]
+  );
+
+  const montoDescuento = useMemo(
+    () => Number(((totalBruto * descuentoActivo) / 100).toFixed(2)),
+    [totalBruto, descuentoActivo]
+  );
+
+  const totalVenta = useMemo(
+    () => Math.max(0, Number((totalBruto - montoDescuento).toFixed(2))),
+    [totalBruto, montoDescuento]
   );
 
   const subtotalSinIva = useMemo(() => totalVenta / 1.16, [totalVenta]);
@@ -440,6 +458,7 @@ export default function Ventas() {
       setCarrito([]);
       setMetodoPago('1');
       setClienteCreditoSeleccionado(null);
+      setDescuentoPorcentaje(0);
       setTicketNumero((n) => n + 1);
       mostrarToast(
         metodoPago === '3'
@@ -1093,7 +1112,17 @@ export default function Ventas() {
                         onClick={() => {
                           setMetodoPago(m.id);
                           if (m.id === '3') {
+                            setDraftClienteCredito(clienteCreditoSeleccionado);
+                            setDraftDescuento(
+                              String(
+                                descuentoPorcentaje ||
+                                  clienteCreditoSeleccionado?.descuento_porcentaje ||
+                                  0
+                              )
+                            );
                             setShowModalClienteCredito(true);
+                          } else {
+                            setDescuentoPorcentaje(0);
                           }
                         }}
                         className={`py-1.5 px-2 rounded-md border text-xs transition-colors cursor-pointer ${
@@ -1133,6 +1162,7 @@ export default function Ventas() {
                             )
                           )}{' '}
                           MXN
+                          {descuentoActivo > 0 ? ` · Desc: ${descuentoActivo}%` : ''}
                         </div>
                       </div>
                     ) : (
@@ -1142,7 +1172,11 @@ export default function Ventas() {
                     )}
                     <button
                       type="button"
-                      onClick={() => setShowModalClienteCredito(true)}
+                      onClick={() => {
+                        setDraftClienteCredito(clienteCreditoSeleccionado);
+                        setDraftDescuento(String(descuentoPorcentaje || 0));
+                        setShowModalClienteCredito(true);
+                      }}
                       className="shrink-0 px-2.5 py-1 rounded border border-[#1D64F2]/40 bg-white text-[#1D64F2] hover:bg-[#1D64F2] hover:text-white text-[11px] font-semibold transition-colors cursor-pointer"
                     >
                       {clienteCreditoSeleccionado ? 'Cambiar' : 'Seleccionar'}
@@ -1152,6 +1186,12 @@ export default function Ventas() {
               </div>
 
               <div className="border-t border-slate-200 pt-2.5 space-y-1 text-xs">
+                {montoDescuento > 0 && (
+                  <div className="flex justify-between text-emerald-700 font-semibold">
+                    <span>Descuento cliente ({descuentoActivo}%)</span>
+                    <span className="tabular-nums">-${formatMoney(montoDescuento)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-slate-500">
                   <span>Subtotal</span>
                   <span className="font-medium text-slate-700 tabular-nums">
@@ -1219,17 +1259,17 @@ export default function Ventas() {
         </div>
       </div>
 
-      {/* Modal: Seleccionar cliente con crédito */}
+      {/* Modal: Seleccionar cliente con crédito y descuento */}
       {showModalClienteCredito && (
         <div className="fixed inset-0 bg-black/45 z-[110] flex items-center justify-center p-4">
-          <div className="bg-white rounded-md shadow-xl w-full max-w-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[85vh]">
+          <div className="bg-white rounded-md shadow-xl w-full max-w-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[88vh]">
             <div className="px-5 py-3.5 border-b border-slate-200 bg-[#F8FAFC] flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-[#101C3D]">
-                  Seleccionar cliente de crédito
+                  Seleccionar cliente de crédito y descuento
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Elige el cliente autorizado al que se cargará esta venta de ${formatMoney(totalVenta)} MXN.
+                  Busca un cliente registrado en Cliente crédito y elige el descuento para esta venta.
                 </p>
               </div>
               <button
@@ -1247,7 +1287,7 @@ export default function Ventas() {
                 autoFocus
                 value={busquedaClienteCredito}
                 onChange={(e) => setBusquedaClienteCredito(e.target.value)}
-                placeholder="Buscar por tarjeta, nombre, nombre corto, RFC o teléfono..."
+                placeholder="Buscar por nombre, tarjeta, nombre corto, RFC o teléfono..."
                 className="flex-1 px-3 py-2 rounded-md border border-slate-200 text-xs sm:text-sm text-slate-800 outline-none focus:border-[#1D64F2]"
               />
               <button
@@ -1262,7 +1302,7 @@ export default function Ventas() {
               </button>
             </div>
 
-            <div className="overflow-y-auto flex-1">
+            <div className="overflow-y-auto flex-1 max-h-[290px]">
               {clientesCreditoFiltrados.length === 0 ? (
                 <div className="p-10 text-center">
                   <p className="text-xs font-bold text-[#101C3D]">
@@ -1290,9 +1330,9 @@ export default function Ventas() {
                     <tr>
                       <th className="py-2.5 px-3.5">Tarjeta</th>
                       <th className="py-2.5 px-3">Cliente</th>
+                      <th className="py-2.5 px-3 text-center">Desc.</th>
                       <th className="py-2.5 px-3 text-right">Saldo</th>
-                      <th className="py-2.5 px-3 text-right">Disponible</th>
-                      <th className="py-2.5 px-3.5 text-right">Acción</th>
+                      <th className="py-2.5 px-3.5 text-right">Disponible</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1302,12 +1342,26 @@ export default function Ventas() {
                         Number(c.limite_credito || 0) - Number(c.saldo_actual || 0)
                       );
                       const activo = c.credito_activo !== false;
-                      const alcanza = activo && disp >= totalVenta;
+                      const isSel = draftClienteCredito && Number(draftClienteCredito.id) === Number(c.id);
                       const fullName = [c.nombres, c.apellido_paterno, c.apellido_materno]
                         .filter(Boolean)
                         .join(' ');
                       return (
-                        <tr key={c.id} className="hover:bg-slate-50">
+                        <tr
+                          key={c.id}
+                          onClick={() => {
+                            if (!activo) return;
+                            setDraftClienteCredito(c);
+                            setDraftDescuento(String(Number(c.descuento_porcentaje || 0)));
+                          }}
+                          className={`transition-colors ${
+                            !activo
+                              ? 'opacity-50 cursor-not-allowed bg-slate-50'
+                              : isSel
+                              ? 'bg-[#EEF4FF] cursor-pointer'
+                              : 'hover:bg-slate-50 cursor-pointer'
+                          }`}
+                        >
                           <td className="py-2.5 px-3.5 font-bold text-[#1D64F2] whitespace-nowrap">
                             {c.tarjeta || `#${c.id}`}
                           </td>
@@ -1318,44 +1372,20 @@ export default function Ventas() {
                               {c.telefono_movil || c.telefono_oficina || c.rfc || 'Sin contacto'}
                             </div>
                           </td>
+                          <td className="py-2.5 px-3 text-center font-semibold text-slate-600 whitespace-nowrap">
+                            {Number(c.descuento_porcentaje || 0)}%
+                          </td>
                           <td className="py-2.5 px-3 text-right text-slate-600 tabular-nums whitespace-nowrap">
                             ${formatMoney(c.saldo_actual)}
                           </td>
-                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
                             <span
                               className={`font-bold tabular-nums ${
-                                !activo
-                                  ? 'text-slate-400'
-                                  : alcanza
-                                  ? 'text-emerald-700'
-                                  : 'text-red-600'
+                                !activo ? 'text-slate-400' : 'text-emerald-700'
                               }`}
                             >
                               {activo ? `$${formatMoney(disp)}` : 'Suspendido'}
                             </span>
-                          </td>
-                          <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              disabled={!alcanza}
-                              onClick={() => {
-                                setClienteCreditoSeleccionado(c);
-                                setShowModalClienteCredito(false);
-                                setBusquedaClienteCredito('');
-                                setError('');
-                              }}
-                              className={`px-3 py-1 rounded text-[11px] font-semibold transition-colors ${
-                                alcanza
-                                  ? 'bg-[#1D64F2] hover:bg-blue-700 text-white cursor-pointer'
-                                  : 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                              }`}
-                            >
-                              {!activo
-                                ? 'Bloqueado'
-                                : alcanza
-                                ? 'Seleccionar'
-                                : 'Insuficiente'}
-                            </button>
                           </td>
                         </tr>
                       );
@@ -1364,6 +1394,104 @@ export default function Ventas() {
                 </table>
               )}
             </div>
+
+            {/* Selector de descuento y confirmación */}
+            {(() => {
+              const pct = Math.min(100, Math.max(0, Number(draftDescuento || 0)));
+              const descAmt = Number(((totalBruto * pct) / 100).toFixed(2));
+              const totalPreview = Math.max(0, Number((totalBruto - descAmt).toFixed(2)));
+              const dispDraft = draftClienteCredito
+                ? Math.max(
+                    0,
+                    Number(draftClienteCredito.limite_credito || 0) -
+                      Number(draftClienteCredito.saldo_actual || 0)
+                  )
+                : 0;
+              const alcanza = Boolean(draftClienteCredito) && dispDraft >= totalPreview;
+
+              return (
+                <div className="p-4 border-t border-slate-200 bg-[#F8FAFC] space-y-3 text-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <label className="block font-bold text-[#101C3D] mb-1.5">
+                        Descuento para este cliente (%)
+                      </label>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[0, 5, 10, 15, 20].map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => setDraftDescuento(String(v))}
+                            className={`px-2.5 py-1 rounded border text-xs font-semibold cursor-pointer ${
+                              Number(draftDescuento) === v
+                                ? 'bg-[#1D64F2] border-[#1D64F2] text-white'
+                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {v}%
+                          </button>
+                        ))}
+                        <div className="flex items-center gap-1 ml-1">
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.5"
+                            value={draftDescuento}
+                            onChange={(e) => setDraftDescuento(e.target.value)}
+                            className="w-20 px-2 py-1 rounded border border-slate-200 bg-white text-right font-bold text-[#101C3D] outline-none focus:border-[#1D64F2]"
+                          />
+                          <span className="font-semibold text-slate-500">%</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-right">
+                      <div className="text-[11px] text-slate-500">
+                        Total ticket: ${formatMoney(totalBruto)}
+                        {descAmt > 0 ? ` · Desc: -$${formatMoney(descAmt)}` : ''}
+                      </div>
+                      <div className="text-base font-extrabold text-[#101C3D] tabular-nums">
+                        A cargar: ${formatMoney(totalPreview)} MXN
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                    <span className="text-[11px] text-slate-500 truncate">
+                      {draftClienteCredito
+                        ? alcanza
+                          ? `Seleccionado: ${draftClienteCredito.nombres} ${draftClienteCredito.apellido_paterno || ''}`
+                          : `Crédito insuficiente (Disponible: $${formatMoney(dispDraft)} MXN)`
+                        : 'Haz clic en un cliente de la lista para seleccionarlo.'}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setShowModalClienteCredito(false)}
+                        className="px-3.5 py-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!alcanza}
+                        onClick={() => {
+                          setClienteCreditoSeleccionado(draftClienteCredito);
+                          setDescuentoPorcentaje(pct);
+                          setShowModalClienteCredito(false);
+                          setBusquedaClienteCredito('');
+                          setError('');
+                        }}
+                        className="px-4 py-1.5 rounded-md bg-[#1D64F2] hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold cursor-pointer"
+                      >
+                        Confirmar cliente y descuento
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
