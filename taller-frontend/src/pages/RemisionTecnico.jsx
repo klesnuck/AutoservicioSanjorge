@@ -203,6 +203,68 @@ export default function RemisionTecnico() {
       .slice(0, 25);
   }, [productosDb, prodSearch]);
 
+  // Helper: encuentra la configuración de refacciones específica del vehículo para un servicio
+  const getRefaccionesParaVehiculo = (srv, vehObj, vehTexto = '') => {
+    const vehConfigs = Array.isArray(srv?.vehiculos) ? srv.vehiculos : [];
+    const norm = (s) => String(s || '').trim().toLowerCase();
+
+    if (vehConfigs.length > 0 && (vehObj || vehTexto)) {
+      const vMarca = norm(vehObj?.marca);
+      const vModelo = norm(vehObj?.modelo);
+      const vAnio = String(vehObj?.anio || '').trim();
+      const vMotor = norm(vehObj?.motor || vehObj?.tipo_motor);
+      const txt = norm(vehTexto);
+
+      let bestMatch = null;
+      let bestScore = -1;
+
+      vehConfigs.forEach((cfg) => {
+        const cMarca = norm(cfg.marca);
+        const cModelo = norm(cfg.modelo);
+        const cAnio = String(cfg.anio || '').trim();
+        const cMotor = norm(cfg.motor);
+
+        let score = 0;
+        if (vehObj) {
+          if (cMarca && vMarca && cMarca === vMarca) score += 10;
+          else if (cMarca && vMarca) return;
+
+          if (cModelo && vModelo && (cModelo === vModelo || vModelo.includes(cModelo) || cModelo.includes(vModelo))) {
+            score += 10;
+          } else if (cModelo && vModelo) {
+            return;
+          }
+
+          if (cAnio && vAnio) {
+            if (cAnio === vAnio) score += 5;
+            else return;
+          }
+          if (cMotor && vMotor && cMotor === vMotor) score += 3;
+        } else if (txt) {
+          if (cMarca && txt.includes(cMarca)) score += 10;
+          else return;
+          if (cModelo && txt.includes(cModelo)) score += 10;
+          else return;
+          if (cAnio && txt.includes(cAnio)) score += 5;
+        }
+
+        if (score > bestScore && Array.isArray(cfg.refacciones) && cfg.refacciones.length > 0) {
+          bestScore = score;
+          bestMatch = cfg;
+        }
+      });
+
+      if (bestMatch) {
+        return bestMatch.refacciones;
+      }
+    }
+
+    return Array.isArray(srv?.refacciones) ? srv.refacciones : [];
+  };
+
+  const getManoObraServicio = (srv) =>
+    Number(srv?.manoobra ?? srv?.manoObra ?? srv?.mano_obra ?? srv?.costo ?? 0);
+
   const handleCitaSelect = (citaId) => {
     setSelectedCitaId(citaId);
     if (!citaId) return;
@@ -220,43 +282,78 @@ export default function RemisionTecnico() {
     }
 
     setClienteCorreo(emailEncontrado);
+
+    // Auto-seleccionar el vehículo del cliente según la cita
+    const vehsDelCliente = vehiculosDb.filter((v) => v.propietario_correo === emailEncontrado);
+    let matchedVeh = null;
+    if (vehsDelCliente.length > 0) {
+      const txtVeh = String(cita.parsedVehiculo || '').toLowerCase();
+      matchedVeh =
+        vehsDelCliente.find((v) => {
+          const m = String(v.marca || '').toLowerCase();
+          const mo = String(v.modelo || '').toLowerCase();
+          const an = String(v.anio || '');
+          return m && txtVeh.includes(m) && (!mo || txtVeh.includes(mo)) && (!an || txtVeh.includes(an));
+        }) ||
+        vehsDelCliente.find((v) => {
+          const m = String(v.marca || '').toLowerCase();
+          return m && txtVeh.includes(m);
+        }) ||
+        (vehsDelCliente.length === 1 ? vehsDelCliente[0] : null);
+
+      if (matchedVeh) {
+        setIdVehiculo(String(matchedVeh.idVehiculos));
+      }
+    }
+
     if (cita.parsedNotas) setObservaciones(`[Cita agendada] ${cita.parsedNotas}`);
+
+    let countRefs = 0;
+    let countSrvs = 0;
 
     if (cita.parsedServicios && cita.parsedServicios.length > 0) {
       const matched = serviciosDb.filter((s) =>
         cita.parsedServicios.some((ps) => ps.toLowerCase() === s.nombre.toLowerCase())
       );
       if (matched.length > 0) {
+        countSrvs = matched.length;
         setTrabajos(
           matched.map((srv) => ({
             id: srv.id,
             nombre: srv.nombre,
-            precio: Number(srv.manoObra || srv.mano_obra || srv.costo || 0),
+            precio: getManoObraServicio(srv),
             descripcion: srv.descripcion || 'Servicio agendado en cita',
           }))
         );
 
         const refsAuto = [];
         matched.forEach((srv) => {
-          if (srv.refacciones && Array.isArray(srv.refacciones)) {
-            srv.refacciones.forEach((sr) => {
-              const existe = refsAuto.find((r) => r.id === sr.id);
-              if (existe) existe.cantidad += sr.cantidad;
-              else {
-                refsAuto.push({
-                  id: sr.id,
-                  nombre: sr.nombre,
-                  precio_unitario: Number(sr.precio_unitario || 0),
-                  cantidad: Number(sr.cantidad || 1),
-                });
-              }
-            });
-          }
+          const refsDelServicio = getRefaccionesParaVehiculo(srv, matchedVeh, cita.parsedVehiculo);
+          refsDelServicio.forEach((sr) => {
+            const existe = refsAuto.find((r) => Number(r.id) === Number(sr.id));
+            if (existe) {
+              existe.cantidad += Number(sr.cantidad || 1);
+            } else {
+              refsAuto.push({
+                id: sr.id,
+                nombre: sr.nombre,
+                precio_unitario: Number(sr.precio_unitario || 0),
+                cantidad: Number(sr.cantidad || 1),
+                origen: srv.nombre,
+              });
+            }
+          });
         });
+        countRefs = refsAuto.length;
         setRefacciones(refsAuto);
       }
     }
-    toast.info(`Datos precargados desde la cita de ${cita.parsedCliente}`);
+
+    toast.info(
+      `Cita precargada: ${countSrvs} ${countSrvs === 1 ? 'servicio' : 'servicios'} y ${countRefs} ${
+        countRefs === 1 ? 'refacción' : 'refacciones'
+      }`
+    );
   };
 
   const agregarServicioCatalogo = () => {
@@ -272,22 +369,24 @@ export default function RemisionTecnico() {
       {
         id: srv.id,
         nombre: srv.nombre,
-        precio: Number(srv.manoObra || srv.mano_obra || srv.costo || 0),
+        precio: getManoObraServicio(srv),
         descripcion: srv.descripcion || '',
       },
     ]);
-    if (srv.refacciones && Array.isArray(srv.refacciones)) {
+    const refsDelServicio = getRefaccionesParaVehiculo(srv, vehiculoSeleccionado);
+    if (refsDelServicio.length > 0) {
       setRefacciones((prev) => {
         const copia = [...prev];
-        srv.refacciones.forEach((sr) => {
-          const existe = copia.find((r) => r.id === sr.id);
-          if (existe) existe.cantidad += sr.cantidad;
+        refsDelServicio.forEach((sr) => {
+          const existe = copia.find((r) => Number(r.id) === Number(sr.id));
+          if (existe) existe.cantidad += Number(sr.cantidad || 1);
           else {
             copia.push({
               id: sr.id,
               nombre: sr.nombre,
               precio_unitario: Number(sr.precio_unitario || 0),
               cantidad: Number(sr.cantidad || 1),
+              origen: srv.nombre,
             });
           }
         });
@@ -295,7 +394,11 @@ export default function RemisionTecnico() {
       });
     }
     setSelectedServicioId('');
-    toast.info(`Servicio "${srv.nombre}" agregado`);
+    toast.info(
+      refsDelServicio.length > 0
+        ? `Servicio "${srv.nombre}" agregado con ${refsDelServicio.length} refacciones`
+        : `Servicio "${srv.nombre}" agregado`
+    );
   };
 
   const agregarServicioCustom = () => {
@@ -1165,7 +1268,39 @@ export default function RemisionTecnico() {
                         </label>
                         <select
                           value={idVehiculo}
-                          onChange={(e) => setIdVehiculo(e.target.value)}
+                          onChange={(e) => {
+                            const newVehId = e.target.value;
+                            setIdVehiculo(newVehId);
+                            const vehObj = vehiculosDb.find(
+                              (v) => String(v.idVehiculos) === String(newVehId)
+                            );
+                            if (vehObj && trabajos.length > 0) {
+                              const refsAuto = [];
+                              trabajos.forEach((t) => {
+                                const srv = serviciosDb.find((s) => Number(s.id) === Number(t.id));
+                                if (!srv) return;
+                                getRefaccionesParaVehiculo(srv, vehObj).forEach((sr) => {
+                                  const existe = refsAuto.find((r) => Number(r.id) === Number(sr.id));
+                                  if (existe) existe.cantidad += Number(sr.cantidad || 1);
+                                  else {
+                                    refsAuto.push({
+                                      id: sr.id,
+                                      nombre: sr.nombre,
+                                      precio_unitario: Number(sr.precio_unitario || 0),
+                                      cantidad: Number(sr.cantidad || 1),
+                                      origen: srv.nombre,
+                                    });
+                                  }
+                                });
+                              });
+                              if (refsAuto.length > 0) {
+                                setRefacciones((prev) => {
+                                  const extras = prev.filter((r) => !r.origen);
+                                  return [...refsAuto, ...extras];
+                                });
+                              }
+                            }
+                          }}
                           required
                           disabled={!clienteCorreo}
                           className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-700 outline-none focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] disabled:bg-slate-50 disabled:text-slate-400"
@@ -1435,7 +1570,12 @@ export default function RemisionTecnico() {
                               {refacciones.map((r, idx) => (
                                 <tr key={idx}>
                                   <td className="py-2.5 px-3.5 font-semibold text-[#101C3D]">
-                                    {r.nombre}
+                                    <div>{r.nombre}</div>
+                                    {r.origen && (
+                                      <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-[#EEF4FF] text-[#1D64F2] text-[10px] font-semibold">
+                                        Incluida en: {r.origen}
+                                      </span>
+                                    )}
                                   </td>
                                   <td className="py-2.5 px-3.5 text-center">
                                     <div className="inline-flex items-center gap-1.5 bg-slate-100 rounded-lg px-1.5 py-0.5">
