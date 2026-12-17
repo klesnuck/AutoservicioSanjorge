@@ -1,10 +1,12 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useContext } from 'react';
 import AdminLayout from '../layouts/AdminLayout';
+import { AuthContext } from '../context/AuthContext';
 import {
   fetchClientesCredito,
   createClienteCredito,
   updateClienteCredito,
   deleteClienteCredito,
+  fetchTicketsClienteCredito,
   fetchHistorialClienteCredito,
   registrarAbonoClienteCredito,
 } from '../utils/api';
@@ -36,6 +38,14 @@ const EMPTY_FORM = {
   saldo_actual: 0,
   credito_activo: true,
   notas_credito: '',
+  comision_porcentaje: 0,
+  comision_fija: 0,
+  descuento_porcentaje: 0,
+  estado_credito: 'Activo',
+  estado_desde: new Date().toISOString().slice(0, 10),
+  estado_anterior: '',
+  total_suspensiones: 0,
+  fecha_limite_pago: '',
 };
 
 const ESTADOS_CIVILES = ['Casado', 'Soltero', 'Viudo', 'Divorciado', 'Unión libre'];
@@ -51,7 +61,34 @@ const toDateInput = (val) => {
 const getNombreCompleto = (c) =>
   [c?.nombres, c?.apellido_paterno, c?.apellido_materno].filter(Boolean).join(' ').trim();
 
+const formatFechaCorta = (val) => {
+  if (!val) return '—';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('es-MX', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+};
+
+const formatFechaLarga = (val) => {
+  if (!val) return '—';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return '—';
+  const weekday = d.toLocaleDateString('es-MX', { weekday: 'long' });
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = d.toLocaleDateString('es-MX', { month: 'short' });
+  const year = d.getFullYear();
+  const time = d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: true });
+  return `${weekday}, ${day}/${month}/${year} ${time}`;
+};
+
 export default function ClienteCredito() {
+  const { currentUser } = useContext(AuthContext) || {};
   const [clientes, setClientes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -66,14 +103,26 @@ export default function ClienteCredito() {
   const [clienteActual, setClienteActual] = useState(null);
   const [editarPreguntaSecreta, setEditarPreguntaSecreta] = useState(false);
 
-  // Historial de pagos y abonos
+  // Tickets pendientes y abonos (pestaña Crédito)
+  const [ticketsPendientes, setTicketsPendientes] = useState([]);
+  const [loadingTickets, setLoadingTickets] = useState(false);
+  const [selectedTicketFolio, setSelectedTicketFolio] = useState(null);
+  const [aTicketSeleccionado, setATicketSeleccionado] = useState(false);
+  const [abonoMonto, setAbonoMonto] = useState('');
+  const [abonoFecha, setAbonoFecha] = useState(new Date().toISOString().slice(0, 10));
+  const [abonoMetodo, setAbonoMetodo] = useState('Efectivo pesos');
+  const [registrandoAbono, setRegistrandoAbono] = useState(false);
+
+  // Historial de pagos (pestaña Historial de pagos)
   const [historial, setHistorial] = useState([]);
   const [loadingHistorial, setLoadingHistorial] = useState(false);
-  const [abonoMonto, setAbonoMonto] = useState('');
-  const [abonoMetodo, setAbonoMetodo] = useState('Efectivo');
-  const [abonoRef, setAbonoRef] = useState('');
-  const [abonoNotas, setAbonoNotas] = useState('');
-  const [registrandoAbono, setRegistrandoAbono] = useState(false);
+  const [filtroDesde, setFiltroDesde] = useState(() => {
+    const d = new Date();
+    d.setMonth(d.getMonth() - 3);
+    return d.toISOString().slice(0, 10);
+  });
+  const [filtroHasta, setFiltroHasta] = useState(() => new Date().toISOString().slice(0, 10));
+  const [filtroTipo, setFiltroTipo] = useState('todos'); // 'todos' | 'venta' | 'pago'
 
   // Mensajes
   const [toast, setToast] = useState('');
@@ -111,16 +160,46 @@ export default function ClienteCredito() {
     saldo_actual: Number(c.saldo_actual ?? 0),
     credito_activo: c.credito_activo !== false,
     notas_credito: c.notas_credito || '',
+    comision_porcentaje: Number(c.comision_porcentaje ?? 0),
+    comision_fija: Number(c.comision_fija ?? 0),
+    descuento_porcentaje: Number(c.descuento_porcentaje ?? 0),
+    estado_credito: c.estado_credito || (c.credito_activo === false ? 'Suspendido' : 'Activo'),
+    estado_desde: toDateInput(c.estado_desde) || new Date().toISOString().slice(0, 10),
+    estado_anterior: c.estado_anterior || '',
+    total_suspensiones: Number(c.total_suspensiones ?? 0),
+    fecha_limite_pago: toDateInput(c.fecha_limite_pago),
   });
 
-  const cargarHistorial = async (clienteId) => {
+  const cargarTickets = async (clienteId) => {
+    if (!clienteId) {
+      setTicketsPendientes([]);
+      setSelectedTicketFolio(null);
+      return;
+    }
+    try {
+      setLoadingTickets(true);
+      const rows = await fetchTicketsClienteCredito(clienteId);
+      const list = Array.isArray(rows) ? rows : [];
+      setTicketsPendientes(list);
+      setSelectedTicketFolio(list.length > 0 ? list[0].folio : null);
+    } catch {
+      setTicketsPendientes([]);
+    } finally {
+      setLoadingTickets(false);
+    }
+  };
+
+  const cargarHistorial = async (
+    clienteId,
+    opts = { desde: filtroDesde, hasta: filtroHasta, tipo: filtroTipo }
+  ) => {
     if (!clienteId) {
       setHistorial([]);
       return;
     }
     try {
       setLoadingHistorial(true);
-      const rows = await fetchHistorialClienteCredito(clienteId);
+      const rows = await fetchHistorialClienteCredito(clienteId, opts);
       setHistorial(Array.isArray(rows) ? rows : []);
     } catch {
       setHistorial([]);
@@ -136,7 +215,8 @@ export default function ClienteCredito() {
     setShowDropdown(false);
     setEditarPreguntaSecreta(false);
     setError('');
-    cargarHistorial(c.id);
+    cargarTickets(c.id);
+    cargarHistorial(c.id, { desde: filtroDesde, hasta: filtroHasta, tipo: filtroTipo });
   };
 
   const loadClientes = async (selectId = null) => {
@@ -188,6 +268,8 @@ export default function ClienteCredito() {
     setClienteActual(null);
     setForm(EMPTY_FORM);
     setBusqueda('');
+    setTicketsPendientes([]);
+    setSelectedTicketFolio(null);
     setHistorial([]);
     setEditarPreguntaSecreta(false);
     setError('');
@@ -235,11 +317,18 @@ export default function ClienteCredito() {
   };
 
   const handleRegistrarAbono = async (e) => {
-    e.preventDefault();
-    if (!form.id) return;
+    if (e) e.preventDefault();
+    if (!form.id) {
+      setError('Guarda o selecciona un cliente primero para aplicar un abono.');
+      return;
+    }
     const monto = Number(abonoMonto);
     if (!monto || monto <= 0) {
-      setError('Ingresa un monto de abono válido.');
+      setError('Ingresa un monto de abono válido mayor a 0.');
+      return;
+    }
+    if (aTicketSeleccionado && !selectedTicketFolio) {
+      setError('Selecciona un ticket de la tabla para aplicar el abono.');
       return;
     }
 
@@ -249,15 +338,20 @@ export default function ClienteCredito() {
       await registrarAbonoClienteCredito(form.id, {
         monto,
         metodo_pago: abonoMetodo,
-        referencia: abonoRef,
-        notas: abonoNotas,
+        fecha: abonoFecha,
+        id_venta: aTicketSeleccionado ? selectedTicketFolio : null,
+        empleado: currentUser?.name || 'Administrador',
+        caja: 'Servidor',
       });
       setAbonoMonto('');
-      setAbonoRef('');
-      setAbonoNotas('');
-      showToast(`Abono de $${formatMoney(monto)} MXN registrado`);
+      showToast(
+        aTicketSeleccionado
+          ? `Abono de $${formatMoney(monto)} MXN aplicado al ticket #${selectedTicketFolio}`
+          : `Abono de $${formatMoney(monto)} MXN registrado correctamente`
+      );
       await loadClientes(form.id);
-      await cargarHistorial(form.id);
+      await cargarTickets(form.id);
+      await cargarHistorial(form.id, { desde: filtroDesde, hasta: filtroHasta, tipo: filtroTipo });
     } catch (err) {
       setError(err.message || 'No se pudo registrar el abono');
     } finally {
@@ -279,7 +373,12 @@ export default function ClienteCredito() {
 
   const limiteNum = Number(form.limite_credito || 0);
   const saldoNum = Number(form.saldo_actual || 0);
-  const disponibleNum = Math.max(0, limiteNum - saldoNum);
+  const disponibleNum = Number((limiteNum - saldoNum).toFixed(2));
+  const diasDisponibles = useMemo(() => {
+    if (!form.fecha_limite_pago) return Number(form.dias_credito || 0);
+    const diffMs = new Date(`${form.fecha_limite_pago}T00:00:00`) - new Date();
+    return Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+  }, [form.fecha_limite_pago, form.dias_credito]);
 
   return (
     <AdminLayout activeTab="cliente-credito">
@@ -746,239 +845,496 @@ export default function ClienteCredito() {
           )}
 
           {/* ================================================================= */}
-          {/* PESTAÑA 2: CRÉDITO (Límite, días de crédito, saldo y estado)      */}
+          {/* PESTAÑA 2: CRÉDITO (Características / Estado / Disponibilidad + Abonos) */}
           {/* ================================================================= */}
           {activeTab === 'credito' && (
-            <div className="p-4 sm:p-5 space-y-5">
-              {/* Resumen de línea de crédito */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="border border-slate-200 rounded-md p-3.5 bg-[#F8FAFC]">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Límite autorizado
-                  </div>
-                  <div className="text-xl font-extrabold text-[#101C3D] mt-1 tabular-nums">
-                    ${formatMoney(limiteNum)} MXN
-                  </div>
-                </div>
-                <div className="border border-slate-200 rounded-md p-3.5 bg-[#F8FAFC]">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Saldo actual (adeudo)
-                  </div>
-                  <div
-                    className={`text-xl font-extrabold mt-1 tabular-nums ${
-                      saldoNum > 0 ? 'text-red-600' : 'text-slate-700'
-                    }`}
-                  >
-                    ${formatMoney(saldoNum)} MXN
-                  </div>
-                </div>
-                <div className="border border-slate-200 rounded-md p-3.5 bg-[#F8FAFC]">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Crédito disponible
-                  </div>
-                  <div className="text-xl font-extrabold text-emerald-700 mt-1 tabular-nums">
-                    ${formatMoney(disponibleNum)} MXN
-                  </div>
-                </div>
-              </div>
+            <div className="p-4 sm:p-5">
+              <div className="grid grid-cols-1 lg:grid-cols-[340px_1fr] gap-5 items-start">
+                {/* COLUMNA IZQUIERDA: Características + Estado + Disponibilidad */}
+                <div className="space-y-4">
+                  {/* Características */}
+                  <fieldset className="border border-slate-200 rounded-md p-3.5 space-y-2.5 text-xs">
+                    <legend className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#101C3D]">
+                      Características
+                    </legend>
 
-              <div className="border border-slate-200 rounded-md p-4 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">
-                    Límite de crédito (MXN)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={form.limite_credito}
-                    onChange={(e) => setForm({ ...form, limite_credito: e.target.value })}
-                    className="w-full px-3 py-2 rounded border border-slate-200 text-sm font-bold text-[#101C3D] outline-none focus:border-[#1D64F2]"
-                  />
+                    <div className="grid grid-cols-[130px_1fr] items-center gap-2">
+                      <label className="font-semibold text-slate-600">Límite de crédito</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={form.limite_credito}
+                        onChange={(e) => setForm({ ...form, limite_credito: e.target.value })}
+                        className="px-2.5 py-1.5 rounded border border-amber-300 bg-amber-50/50 text-right font-bold text-[#101C3D] tabular-nums outline-none focus:border-[#1D64F2]"
+                      />
+
+                      <label className="font-semibold text-slate-600">Plazo de pago</label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min="1"
+                          value={form.dias_credito}
+                          onChange={(e) => setForm({ ...form, dias_credito: e.target.value })}
+                          className="w-24 px-2.5 py-1.5 rounded border border-slate-200 text-right font-semibold text-[#101C3D] tabular-nums outline-none focus:border-[#1D64F2]"
+                        />
+                        <span className="text-slate-500">días</span>
+                      </div>
+                    </div>
+
+                    {/* Sub-bloque: Cobros por comisión al cliente */}
+                    <div className="border border-slate-200/90 rounded p-2.5 bg-[#F8FAFC] space-y-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        Cobros por comisión al cliente
+                      </div>
+                      <div className="grid grid-cols-[125px_1fr] items-center gap-2">
+                        <label className="text-slate-600 font-medium">Porcentaje del total:</label>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={form.comision_porcentaje}
+                            onChange={(e) =>
+                              setForm({ ...form, comision_porcentaje: e.target.value })
+                            }
+                            className="w-24 px-2 py-1 rounded border border-slate-200 bg-white text-right font-semibold text-slate-800 tabular-nums outline-none focus:border-[#1D64F2]"
+                          />
+                          <span className="text-slate-500 font-semibold">%</span>
+                        </div>
+
+                        <label className="text-slate-600 font-medium">ó Cobro fijo:</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={form.comision_fija}
+                          onChange={(e) => setForm({ ...form, comision_fija: e.target.value })}
+                          placeholder="0.00"
+                          className="w-24 px-2 py-1 rounded border border-slate-200 bg-white text-right font-semibold text-slate-800 tabular-nums outline-none focus:border-[#1D64F2]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-[130px_1fr] items-center gap-2 pt-0.5">
+                      <label className="font-semibold text-slate-600">Descuento a cliente</label>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max="100"
+                          value={form.descuento_porcentaje}
+                          onChange={(e) =>
+                            setForm({ ...form, descuento_porcentaje: e.target.value })
+                          }
+                          className="w-24 px-2.5 py-1.5 rounded border border-slate-200 text-right font-semibold text-[#101C3D] tabular-nums outline-none focus:border-[#1D64F2]"
+                        />
+                        <span className="text-slate-500 font-semibold">%</span>
+                      </div>
+                    </div>
+                  </fieldset>
+
+                  {/* Estado actual */}
+                  <fieldset className="border border-slate-200 rounded-md p-3.5 space-y-2 text-xs">
+                    <legend className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#101C3D]">
+                      Estado de la cuenta
+                    </legend>
+
+                    <div className="grid grid-cols-[130px_1fr] items-center gap-2">
+                      <label className="font-semibold text-slate-600">Estado actual:</label>
+                      <select
+                        value={form.estado_credito}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            estado_credito: e.target.value,
+                            credito_activo: e.target.value === 'Activo',
+                          })
+                        }
+                        className="px-2.5 py-1.5 rounded border border-slate-200 bg-white font-semibold text-[#101C3D] outline-none focus:border-[#1D64F2]"
+                      >
+                        <option value="Activo">Activo</option>
+                        <option value="Falta Pagar">Falta Pagar</option>
+                        <option value="Suspendido">Suspendido</option>
+                      </select>
+
+                      <label className="font-semibold text-slate-600">A partir de:</label>
+                      <input
+                        type="date"
+                        value={form.estado_desde}
+                        onChange={(e) => setForm({ ...form, estado_desde: e.target.value })}
+                        className="px-2.5 py-1.5 rounded border border-slate-200 text-slate-700 outline-none focus:border-[#1D64F2]"
+                      />
+
+                      <label className="font-semibold text-slate-600">Estado anterior:</label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={form.estado_anterior || '—'}
+                        className="px-2.5 py-1.5 rounded border border-slate-200 bg-slate-50 text-slate-600"
+                      />
+
+                      <label className="font-semibold text-slate-600">Total de suspensiones:</label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={form.total_suspensiones}
+                        className="px-2.5 py-1.5 rounded border border-slate-200 bg-slate-50 text-right font-semibold text-slate-700 tabular-nums"
+                      />
+                    </div>
+                  </fieldset>
+
+                  {/* Disponibilidad */}
+                  <fieldset className="border border-slate-200 rounded-md p-3.5 space-y-2 text-xs">
+                    <legend className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#101C3D]">
+                      Disponibilidad
+                    </legend>
+
+                    <div className="grid grid-cols-[130px_1fr] items-center gap-2">
+                      <label className="font-semibold text-slate-600">Crédito disponible:</label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={formatMoney(disponibleNum)}
+                        className={`px-2.5 py-1.5 rounded border border-slate-200 bg-slate-50 text-right font-bold tabular-nums ${
+                          disponibleNum < 0 ? 'text-red-600' : 'text-emerald-700'
+                        }`}
+                      />
+
+                      <label className="font-semibold text-slate-600">Disponible durante:</label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          readOnly
+                          value={diasDisponibles}
+                          className="w-24 px-2.5 py-1.5 rounded border border-slate-200 bg-slate-50 text-right font-semibold text-slate-700 tabular-nums"
+                        />
+                        <span className="text-slate-500">días</span>
+                      </div>
+
+                      <label className="font-semibold text-slate-600">Fecha límite de pago:</label>
+                      <input
+                        type="date"
+                        value={form.fecha_limite_pago}
+                        onChange={(e) => setForm({ ...form, fecha_limite_pago: e.target.value })}
+                        className="px-2.5 py-1.5 rounded border border-slate-200 text-slate-700 outline-none focus:border-[#1D64F2]"
+                      />
+                    </div>
+                  </fieldset>
                 </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">
-                    Días de crédito (plazo)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={form.dias_credito}
-                    onChange={(e) => setForm({ ...form, dias_credito: e.target.value })}
-                    className="w-full px-3 py-2 rounded border border-slate-200 text-sm font-bold text-[#101C3D] outline-none focus:border-[#1D64F2]"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">
-                    Estado de la línea
-                  </label>
-                  <select
-                    value={form.credito_activo ? 'activo' : 'suspendido'}
-                    onChange={(e) =>
-                      setForm({ ...form, credito_activo: e.target.value === 'activo' })
-                    }
-                    className="w-full px-3 py-2 rounded border border-slate-200 text-sm font-semibold text-[#101C3D] outline-none focus:border-[#1D64F2] bg-white"
+
+                {/* COLUMNA DERECHA: Abonos + Tabla de tickets pendientes */}
+                <fieldset className="border border-slate-200 rounded-md p-4 space-y-3.5 min-w-0">
+                  <legend className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#101C3D]">
+                    Abonos
+                  </legend>
+
+                  {/* Fila 1: Saldo + Fecha */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-bold text-slate-600">Saldo</span>
+                      <div className="px-3.5 py-1.5 rounded border border-slate-200 bg-[#F8FAFC] text-base font-extrabold text-[#101C3D] tabular-nums min-w-[165px] text-right">
+                        $ {formatMoney(saldoNum)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <label className="font-semibold text-slate-600">Fecha</label>
+                      <input
+                        type="date"
+                        value={abonoFecha}
+                        onChange={(e) => setAbonoFecha(e.target.value)}
+                        className="px-2.5 py-1.5 rounded border border-slate-200 text-slate-700 outline-none focus:border-[#1D64F2]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Fila 2: Checkbox "A ticket seleccionado" */}
+                  <div>
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={aTicketSeleccionado}
+                        onChange={(e) => setATicketSeleccionado(e.target.checked)}
+                        className="accent-[#1D64F2]"
+                      />
+                      <span>
+                        A ticket seleccionado
+                        {aTicketSeleccionado && selectedTicketFolio
+                          ? ` (Folio #${selectedTicketFolio})`
+                          : ''}
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* Fila 3: Monto de abono + botón aplicar + método de pago */}
+                  <form
+                    onSubmit={handleRegistrarAbono}
+                    className="flex flex-wrap items-center gap-2 text-xs"
                   >
-                    <option value="activo">Crédito activo (autorizado en POS)</option>
-                    <option value="suspendido">Suspendido (bloqueado en POS)</option>
-                  </select>
-                </div>
-                <div className="sm:col-span-3">
-                  <label className="block font-semibold text-slate-600 mb-1">
-                    Notas / condiciones de crédito
-                  </label>
-                  <textarea
-                    rows="3"
-                    value={form.notas_credito}
-                    onChange={(e) => setForm({ ...form, notas_credito: e.target.value })}
-                    placeholder="Condiciones de pago, autorizaciones especiales o comentarios..."
-                    className="w-full px-3 py-2 rounded border border-slate-200 text-xs text-slate-800 outline-none focus:border-[#1D64F2]"
-                  />
-                </div>
+                    <label className="font-semibold text-slate-600">Abono</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={abonoMonto}
+                      onChange={(e) => setAbonoMonto(e.target.value)}
+                      placeholder="0.00"
+                      className="w-40 px-2.5 py-1.5 rounded border border-slate-200 text-right font-bold text-[#101C3D] tabular-nums outline-none focus:border-[#1D64F2]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={registrandoAbono || !form.id}
+                      title="Aplicar abono"
+                      className="px-3 py-1.5 rounded bg-[#1D64F2] hover:bg-blue-700 disabled:opacity-45 text-white font-semibold transition-colors cursor-pointer"
+                    >
+                      {registrandoAbono ? 'Aplicando...' : '↓ Aplicar abono'}
+                    </button>
+                    <select
+                      value={abonoMetodo}
+                      onChange={(e) => setAbonoMetodo(e.target.value)}
+                      className="ml-auto px-2.5 py-1.5 rounded border border-slate-200 bg-white text-slate-700 font-medium outline-none focus:border-[#1D64F2]"
+                    >
+                      <option value="Efectivo pesos">Efectivo pesos</option>
+                      <option value="Tarjeta">Tarjeta</option>
+                      <option value="Transferencia">Transferencia</option>
+                      <option value="Cheque">Cheque</option>
+                    </select>
+                  </form>
+
+                  {/* Tabla de tickets pendientes con saldo */}
+                  <div className="border border-slate-200 rounded-md overflow-hidden">
+                    <div className="overflow-x-auto max-h-[340px] overflow-y-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="sticky top-0 bg-[#F8FAFC] border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          <tr>
+                            <th className="py-2 px-3">Nombre caja</th>
+                            <th className="py-2 px-3 text-right">Folio ticket</th>
+                            <th className="py-2 px-3 text-right">Importe</th>
+                            <th className="py-2 px-3 text-right">Saldo</th>
+                            <th className="py-2 px-3">Fecha</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {loadingTickets ? (
+                            <tr>
+                              <td colSpan={5} className="py-8 text-center text-slate-400">
+                                Cargando tickets pendientes...
+                              </td>
+                            </tr>
+                          ) : ticketsPendientes.length === 0 ? (
+                            <tr>
+                              <td colSpan={5} className="py-8 text-center text-slate-400">
+                                {form.id
+                                  ? 'Este cliente no tiene tickets con saldo pendiente.'
+                                  : 'Selecciona un cliente para ver sus tickets pendientes.'}
+                              </td>
+                            </tr>
+                          ) : (
+                            ticketsPendientes.map((tk) => {
+                              const isSel = Number(selectedTicketFolio) === Number(tk.folio);
+                              return (
+                                <tr
+                                  key={tk.folio}
+                                  onClick={() => setSelectedTicketFolio(tk.folio)}
+                                  className={`cursor-pointer transition-colors ${
+                                    isSel
+                                      ? 'bg-[#EEF4FF] font-semibold text-[#101C3D]'
+                                      : 'hover:bg-slate-50 text-slate-700'
+                                  }`}
+                                >
+                                  <td className="py-2 px-3 whitespace-nowrap">{tk.caja}</td>
+                                  <td className="py-2 px-3 text-right font-mono font-bold text-[#1D64F2] whitespace-nowrap">
+                                    {tk.folio}
+                                  </td>
+                                  <td className="py-2 px-3 text-right tabular-nums whitespace-nowrap">
+                                    {formatMoney(tk.importe)}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-bold tabular-nums whitespace-nowrap">
+                                    {formatMoney(tk.saldo)}
+                                  </td>
+                                  <td className="py-2 px-3 whitespace-nowrap text-slate-600">
+                                    {formatFechaCorta(tk.fecha)}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </fieldset>
               </div>
             </div>
           )}
 
           {/* ================================================================= */}
-          {/* PESTAÑA 3: HISTORIAL DE PAGOS (Cargos de ventas + Abonos)         */}
+          {/* PESTAÑA 3: HISTORIAL DE PAGOS (Rango de fechas + Todos/Ventas/Pagos) */}
           {/* ================================================================= */}
           {activeTab === 'historial' && (
             <div className="p-4 sm:p-5 space-y-4">
               {!form.id ? (
                 <div className="p-8 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-md">
-                  Guarda o selecciona un cliente de crédito para consultar su historial de pagos y registrar abonos.
+                  Guarda o selecciona un cliente de crédito para consultar su historial de pagos.
                 </div>
               ) : (
                 <>
-                  {/* Formulario rápido de abono */}
-                  <form
-                    onSubmit={handleRegistrarAbono}
-                    className="border border-slate-200 rounded-md p-3.5 bg-[#F8FAFC] grid grid-cols-1 sm:grid-cols-5 gap-2.5 items-end text-xs"
-                  >
-                    <div>
-                      <label className="block font-semibold text-slate-600 mb-1">
-                        Monto abono (MXN)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        required
-                        value={abonoMonto}
-                        onChange={(e) => setAbonoMonto(e.target.value)}
-                        placeholder={saldoNum > 0 ? saldoNum.toFixed(2) : '0.00'}
-                        className="w-full px-2.5 py-1.5 rounded border border-slate-200 bg-white font-bold text-[#101C3D] outline-none focus:border-[#1D64F2]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-600 mb-1">Método</label>
-                      <select
-                        value={abonoMetodo}
-                        onChange={(e) => setAbonoMetodo(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded border border-slate-200 bg-white text-slate-700 outline-none"
-                      >
-                        <option value="Efectivo">Efectivo</option>
-                        <option value="Tarjeta">Tarjeta</option>
-                        <option value="Transferencia">Transferencia</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-600 mb-1">Referencia</label>
-                      <input
-                        type="text"
-                        value={abonoRef}
-                        onChange={(e) => setAbonoRef(e.target.value)}
-                        placeholder="Recibo / folio..."
-                        className="w-full px-2.5 py-1.5 rounded border border-slate-200 bg-white text-slate-700 outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-600 mb-1">Notas</label>
-                      <input
-                        type="text"
-                        value={abonoNotas}
-                        onChange={(e) => setAbonoNotas(e.target.value)}
-                        placeholder="Observación..."
-                        className="w-full px-2.5 py-1.5 rounded border border-slate-200 bg-white text-slate-700 outline-none"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={registrandoAbono}
-                      className="px-3.5 py-1.5 rounded-md bg-[#1D64F2] hover:bg-blue-700 disabled:opacity-50 text-white font-semibold cursor-pointer h-[32px]"
-                    >
-                      {registrandoAbono ? 'Guardando...' : '+ Registrar abono'}
-                    </button>
-                  </form>
+                  {/* Caja de filtro: Seleccione el rango de fechas para el historial */}
+                  <fieldset className="border border-slate-200 rounded-md p-3.5 bg-[#F8FAFC]">
+                    <legend className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#101C3D]">
+                      Seleccione el rango de fechas para el historial
+                    </legend>
 
-                  {/* Tabla de movimientos */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <div className="flex items-center gap-1.5">
+                          <label className="font-semibold text-slate-600">Desde:</label>
+                          <input
+                            type="date"
+                            value={filtroDesde}
+                            onChange={(e) => setFiltroDesde(e.target.value)}
+                            className="px-2.5 py-1.5 rounded border border-slate-200 bg-white text-slate-800 outline-none focus:border-[#1D64F2]"
+                          />
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <label className="font-semibold text-slate-600">Hasta:</label>
+                          <input
+                            type="date"
+                            value={filtroHasta}
+                            onChange={(e) => setFiltroHasta(e.target.value)}
+                            className="px-2.5 py-1.5 rounded border border-slate-200 bg-white text-slate-800 outline-none focus:border-[#1D64F2]"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            cargarHistorial(form.id, {
+                              desde: filtroDesde,
+                              hasta: filtroHasta,
+                              tipo: filtroTipo,
+                            })
+                          }
+                          className="px-3.5 py-1.5 rounded-md bg-[#1D64F2] hover:bg-blue-700 text-white font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                        >
+                          <svg
+                            className="w-3.5 h-3.5"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            strokeWidth={2}
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z"
+                            />
+                          </svg>
+                          <span>Buscar</span>
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-4">
+                        {[
+                          { id: 'todos', label: 'Todos' },
+                          { id: 'venta', label: 'Solo ventas' },
+                          { id: 'pago', label: 'Solo pagos' },
+                        ].map((opt) => (
+                          <label
+                            key={opt.id}
+                            className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700"
+                          >
+                            <input
+                              type="radio"
+                              name="filtro_tipo_historial"
+                              checked={filtroTipo === opt.id}
+                              onChange={() => {
+                                setFiltroTipo(opt.id);
+                                cargarHistorial(form.id, {
+                                  desde: filtroDesde,
+                                  hasta: filtroHasta,
+                                  tipo: opt.id,
+                                });
+                              }}
+                              className="accent-[#1D64F2]"
+                            />
+                            <span>{opt.label}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  </fieldset>
+
+                  {/* Tabla formal: Movimiento | Importe | Saldo | Fecha | Empleado | Caja */}
                   <div className="border border-slate-200 rounded-md overflow-hidden">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead className="bg-[#F8FAFC] border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        <tr>
-                          <th className="py-2.5 px-3">Fecha</th>
-                          <th className="py-2.5 px-3">Movimiento</th>
-                          <th className="py-2.5 px-3">Referencia</th>
-                          <th className="py-2.5 px-3">Método</th>
-                          <th className="py-2.5 px-3">Notas</th>
-                          <th className="py-2.5 px-3 text-right">Monto</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {loadingHistorial ? (
+                    <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="sticky top-0 bg-[#F8FAFC] border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
                           <tr>
-                            <td colSpan={6} className="py-8 text-center text-slate-400">
-                              Cargando historial...
-                            </td>
+                            <th className="py-2.5 px-3">Movimiento</th>
+                            <th className="py-2.5 px-3 text-right">Importe</th>
+                            <th className="py-2.5 px-3 text-right">Saldo</th>
+                            <th className="py-2.5 px-3">Fecha</th>
+                            <th className="py-2.5 px-3">Empleado</th>
+                            <th className="py-2.5 px-3">Caja</th>
                           </tr>
-                        ) : historial.length === 0 ? (
-                          <tr>
-                            <td colSpan={6} className="py-8 text-center text-slate-400">
-                              Sin cargos ni abonos registrados para este cliente.
-                            </td>
-                          </tr>
-                        ) : (
-                          historial.map((h) => (
-                            <tr key={h.id} className="hover:bg-slate-50">
-                              <td className="py-2.5 px-3 whitespace-nowrap text-slate-600">
-                                {h.fecha
-                                  ? new Date(h.fecha).toLocaleString('es-MX', {
-                                      day: '2-digit',
-                                      month: '2-digit',
-                                      year: 'numeric',
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    })
-                                  : '—'}
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <span
-                                  className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                                    h.tipo === 'abono'
-                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
-                                      : 'bg-amber-50 text-amber-800 border border-amber-200/70'
-                                  }`}
-                                >
-                                  {h.tipo === 'abono' ? 'Abono' : 'Cargo (Venta)'}
-                                </span>
-                              </td>
-                              <td className="py-2.5 px-3 font-medium text-[#101C3D]">
-                                {h.referencia || (h.id_venta ? `Venta #${h.id_venta}` : '—')}
-                              </td>
-                              <td className="py-2.5 px-3 text-slate-600">{h.metodo_pago || '—'}</td>
-                              <td className="py-2.5 px-3 text-slate-500">{h.notas || '—'}</td>
-                              <td
-                                className={`py-2.5 px-3 text-right font-bold tabular-nums ${
-                                  h.tipo === 'abono' ? 'text-emerald-700' : 'text-red-600'
-                                }`}
-                              >
-                                {h.tipo === 'abono' ? '-' : '+'}${formatMoney(h.monto)}
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {loadingHistorial ? (
+                            <tr>
+                              <td colSpan={6} className="py-8 text-center text-slate-400">
+                                Cargando historial...
                               </td>
                             </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
+                          ) : historial.length === 0 ? (
+                            <tr>
+                              <td colSpan={6} className="py-8 text-center text-slate-400">
+                                Sin movimientos en el rango de fechas seleccionado.
+                              </td>
+                            </tr>
+                          ) : (
+                            historial.map((h) => {
+                              const esPago = h.tipo === 'abono';
+                              return (
+                                <tr key={h.id} className="hover:bg-slate-50">
+                                  <td className="py-2 px-3 font-semibold whitespace-nowrap">
+                                    <span
+                                      className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                        esPago
+                                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                                          : 'bg-[#EEF4FF] text-[#1D64F2] border border-[#BFDBFE]'
+                                      }`}
+                                    >
+                                      {esPago ? 'Pago' : 'Venta'}
+                                    </span>
+                                  </td>
+                                  <td
+                                    className={`py-2 px-3 text-right font-bold tabular-nums whitespace-nowrap ${
+                                      esPago ? 'text-emerald-700' : 'text-[#101C3D]'
+                                    }`}
+                                  >
+                                    {formatMoney(h.monto)}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-semibold text-slate-700 tabular-nums whitespace-nowrap">
+                                    {formatMoney(h.saldo_resultante)}
+                                  </td>
+                                  <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
+                                    {formatFechaLarga(h.fecha)}
+                                  </td>
+                                  <td className="py-2 px-3 text-slate-700 whitespace-nowrap">
+                                    {h.empleado || 'Administrador'}
+                                  </td>
+                                  <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
+                                    {h.caja || 'Servidor'}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </>
               )}

@@ -189,7 +189,15 @@ export const updateClienteCredito = (id, data) =>
   request(`/api/clientes-credito/${id}`, { method: 'PUT', body: JSON.stringify(data) });
 export const deleteClienteCredito = (id) =>
   request(`/api/clientes-credito/${id}`, { method: 'DELETE' });
-export const fetchHistorialClienteCredito = (id) =>
-  request(`/api/clientes-credito/${id}/historial`);
+export const fetchTicketsClienteCredito = (id) =>
+  request(`/api/clientes-credito/${id}/tickets`);
+export const fetchHistorialClienteCredito = (id, params = {}) => {
+  const qs = new URLSearchParams();
+  if (params.desde) qs.set('desde', params.desde);
+  if (params.hasta) qs.set('hasta', params.hasta);
+  if (params.tipo && params.tipo !== 'todos') qs.set('tipo', params.tipo);
+  const query = qs.toString();
+  return request(`/api/clientes-credito/${id}/historial${query ? `?${query}` : ''}`);
+};
 export const registrarAbonoClienteCredito = (id, data) =>
   request(`/api/clientes-credito/${id}/abonos`, { method: 'POST', body: JSON.stringify(data) });

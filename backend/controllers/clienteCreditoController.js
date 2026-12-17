@@ -48,12 +48,57 @@ const getClientesCredito = async (req, res) => {
 };
 
 /**
+ * GET /api/clientes-credito/:id/tickets
+ * Tickets de ventas a crédito con saldo pendiente > 0 para aplicar abonos.
+ */
+const getTicketsPendientes = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await pool.query(
+      `SELECT
+         v.idventa AS folio,
+         COALESCE(NULLIF(v.caja, ''), 'Servidor') AS caja,
+         v.total::numeric(12,2) AS importe,
+         v.saldo_pendiente::numeric(12,2) AS saldo,
+         v.fecha
+       FROM public.venta v
+       WHERE v.id_cliente_credito = $1
+         AND v.saldo_pendiente > 0
+       ORDER BY v.fecha ASC, v.idventa ASC`,
+      [id]
+    );
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+/**
  * GET /api/clientes-credito/:id/historial
- * Historial de cargos (ventas a crédito) y abonos del cliente.
+ * Historial de cargos (ventas a crédito) y abonos del cliente, con filtros opcionales.
  */
 const getHistorialPagos = async (req, res) => {
   try {
     const { id } = req.params;
+    const { desde, hasta, tipo } = req.query;
+
+    const conditions = ['p.id_cliente_credito = $1'];
+    const params = [id];
+
+    if (desde) {
+      params.push(desde);
+      conditions.push(`p.fecha::date >= $${params.length}::date`);
+    }
+    if (hasta) {
+      params.push(hasta);
+      conditions.push(`p.fecha::date <= $${params.length}::date`);
+    }
+    if (tipo === 'venta' || tipo === 'cargo') {
+      conditions.push(`p.tipo = 'cargo'`);
+    } else if (tipo === 'pago' || tipo === 'abono') {
+      conditions.push(`p.tipo = 'abono'`);
+    }
+
     const result = await pool.query(
       `SELECT
          p.id,
@@ -61,14 +106,17 @@ const getHistorialPagos = async (req, res) => {
          p.id_venta,
          p.tipo,
          p.monto,
+         p.saldo_resultante,
          p.metodo_pago,
          p.referencia,
          p.notas,
+         COALESCE(NULLIF(p.empleado, ''), 'Administrador') AS empleado,
+         COALESCE(NULLIF(p.caja, ''), 'Servidor') AS caja,
          p.fecha
        FROM public.pagos_cliente_credito p
-       WHERE p.id_cliente_credito = $1
-       ORDER BY p.fecha DESC, p.id DESC`,
-      [id]
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY p.fecha ASC, p.id ASC`,
+      params
     );
     res.json(result.rows);
   } catch (err) {
@@ -88,7 +136,6 @@ const createClienteCredito = async (req, res) => {
       return res.status(400).json({ error: 'El campo Nombres es obligatorio.' });
     }
 
-    // Generar número de tarjeta correlativo (0001, 0002...) si viene vacío
     let tarjeta = String(b.tarjeta || '').trim();
     if (!tarjeta) {
       const nextRes = await pool.query(
@@ -98,6 +145,10 @@ const createClienteCredito = async (req, res) => {
       tarjeta = String(nextRes.rows[0].next_num).padStart(4, '0');
     }
 
+    const estadoCredito = b.estado_credito || (b.credito_activo === false ? 'Suspendido' : 'Activo');
+    const creditoActivo = estadoCredito === 'Activo';
+    const diasCredito = Math.max(1, parseInt(b.dias_credito, 10) || 30);
+
     const result = await pool.query(
       `INSERT INTO public.clientes_credito (
         tarjeta, nombres, apellido_paterno, apellido_materno, nombre_corto,
@@ -105,14 +156,18 @@ const createClienteCredito = async (req, res) => {
         pregunta_secreta, respuesta_secreta,
         calle_numero, senas, colonia, email,
         telefono_oficina, telefono_casa, telefono_movil,
-        limite_credito, dias_credito, saldo_actual, credito_activo, notas_credito
+        limite_credito, dias_credito, saldo_actual, credito_activo, notas_credito,
+        comision_porcentaje, comision_fija, descuento_porcentaje,
+        estado_credito, estado_desde, estado_anterior, total_suspensiones, fecha_limite_pago
       ) VALUES (
         $1, $2, $3, $4, $5,
         $6, $7, $8, $9, $10, $11,
         $12, $13,
         $14, $15, $16, $17,
         $18, $19, $20,
-        $21, $22, $23, $24, $25
+        $21, $22, $23, $24, $25,
+        $26, $27, $28,
+        $29, $30, $31, $32, $33
       ) RETURNING *`,
       [
         tarjeta,
@@ -136,10 +191,18 @@ const createClienteCredito = async (req, res) => {
         String(b.telefono_casa || '').trim(),
         String(b.telefono_movil || '').trim(),
         Number(b.limite_credito ?? 10000),
-        Math.max(1, parseInt(b.dias_credito, 10) || 30),
+        diasCredito,
         Number(b.saldo_actual ?? 0),
-        b.credito_activo !== undefined ? Boolean(b.credito_activo) : true,
+        creditoActivo,
         String(b.notas_credito || '').trim(),
+        Number(b.comision_porcentaje ?? 0),
+        Number(b.comision_fija ?? 0),
+        Number(b.descuento_porcentaje ?? 0),
+        estadoCredito,
+        b.estado_desde || new Date().toISOString().slice(0, 10),
+        String(b.estado_anterior || '').trim(),
+        Math.max(0, parseInt(b.total_suspensiones, 10) || 0),
+        b.fecha_limite_pago || null,
       ]
     );
 
@@ -154,7 +217,7 @@ const createClienteCredito = async (req, res) => {
 
 /**
  * PUT /api/clientes-credito/:id
- * Actualiza los datos personales, contacto o condiciones de crédito del cliente.
+ * Actualiza datos personales, contacto y características/estado de crédito.
  */
 const updateClienteCredito = async (req, res) => {
   try {
@@ -164,6 +227,26 @@ const updateClienteCredito = async (req, res) => {
     if (!nombres) {
       return res.status(400).json({ error: 'El campo Nombres es obligatorio.' });
     }
+
+    const prevRes = await pool.query(
+      'SELECT estado_credito, estado_anterior, total_suspensiones FROM public.clientes_credito WHERE id = $1',
+      [id]
+    );
+    if (prevRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Cliente de crédito no encontrado.' });
+    }
+
+    const prev = prevRes.rows[0];
+    const nuevoEstado = b.estado_credito || prev.estado_credito || 'Activo';
+    const cambioEstado = nuevoEstado !== prev.estado_credito;
+    const estadoAnterior = cambioEstado
+      ? prev.estado_credito || ''
+      : String(b.estado_anterior ?? prev.estado_anterior ?? '').trim();
+    const totalSuspensiones =
+      cambioEstado && nuevoEstado === 'Suspendido'
+        ? Number(prev.total_suspensiones || 0) + 1
+        : Number(prev.total_suspensiones || 0);
+    const creditoActivo = nuevoEstado === 'Activo';
 
     const result = await pool.query(
       `UPDATE public.clientes_credito SET
@@ -191,8 +274,16 @@ const updateClienteCredito = async (req, res) => {
         dias_credito = $22,
         credito_activo = $23,
         notas_credito = $24,
+        comision_porcentaje = $25,
+        comision_fija = $26,
+        descuento_porcentaje = $27,
+        estado_credito = $28,
+        estado_desde = $29,
+        estado_anterior = $30,
+        total_suspensiones = $31,
+        fecha_limite_pago = $32,
         updated_at = now()
-      WHERE id = $25
+      WHERE id = $33
       RETURNING *`,
       [
         String(b.tarjeta || '').trim() || null,
@@ -217,15 +308,20 @@ const updateClienteCredito = async (req, res) => {
         String(b.telefono_movil || '').trim(),
         Number(b.limite_credito ?? 10000),
         Math.max(1, parseInt(b.dias_credito, 10) || 30),
-        b.credito_activo !== undefined ? Boolean(b.credito_activo) : true,
+        creditoActivo,
         String(b.notas_credito || '').trim(),
+        Number(b.comision_porcentaje ?? 0),
+        Number(b.comision_fija ?? 0),
+        Number(b.descuento_porcentaje ?? 0),
+        nuevoEstado,
+        b.estado_desde || new Date().toISOString().slice(0, 10),
+        estadoAnterior,
+        totalSuspensiones,
+        b.fecha_limite_pago || null,
         id,
       ]
     );
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Cliente de crédito no encontrado.' });
-    }
     res.json(result.rows[0]);
   } catch (err) {
     if (err.code === '23505') {
@@ -256,14 +352,19 @@ const deleteClienteCredito = async (req, res) => {
 
 /**
  * POST /api/clientes-credito/:id/abonos
- * Registra un pago/abono del cliente y descuenta de su saldo_actual.
+ * Registra un pago/abono (a un ticket seleccionado o FIFO a tickets pendientes),
+ * actualiza saldo_actual del cliente y guarda el saldo resultante en el historial.
  */
 const registrarAbono = async (req, res) => {
   const { id } = req.params;
   const monto = Number(req.body?.monto || 0);
-  const metodo_pago = String(req.body?.metodo_pago || 'Efectivo').trim();
+  const metodo_pago = String(req.body?.metodo_pago || 'Efectivo pesos').trim();
   const referencia = String(req.body?.referencia || '').trim();
   const notas = String(req.body?.notas || '').trim();
+  const empleado = String(req.body?.empleado || 'Administrador').trim();
+  const caja = String(req.body?.caja || 'Servidor').trim();
+  const id_venta = req.body?.id_venta ? Number(req.body.id_venta) : null;
+  const fechaInput = req.body?.fecha ? String(req.body.fecha).trim() : null;
 
   if (!monto || monto <= 0) {
     return res.status(400).json({ error: 'Ingresa un monto de abono válido mayor a 0.' });
@@ -282,20 +383,64 @@ const registrarAbono = async (req, res) => {
       return res.status(404).json({ error: 'Cliente de crédito no encontrado.' });
     }
 
+    const saldoAnterior = Number(cliRes.rows[0].saldo_actual || 0);
+    const nuevoSaldo = Math.max(0, Number((saldoAnterior - monto).toFixed(2)));
+
+    // Aplicar abono a ticket específico o distribuir FIFO en tickets pendientes
+    if (id_venta) {
+      await client.query(
+        `UPDATE public.venta
+         SET saldo_pendiente = GREATEST(0, saldo_pendiente - $1)
+         WHERE idventa = $2 AND id_cliente_credito = $3`,
+        [monto, id_venta, id]
+      );
+    } else {
+      let restante = monto;
+      const pendRes = await client.query(
+        `SELECT idventa, saldo_pendiente
+         FROM public.venta
+         WHERE id_cliente_credito = $1 AND saldo_pendiente > 0
+         ORDER BY fecha ASC, idventa ASC
+         FOR UPDATE`,
+        [id]
+      );
+      for (const row of pendRes.rows) {
+        if (restante <= 0) break;
+        const sal = Number(row.saldo_pendiente || 0);
+        const aplicar = Math.min(sal, restante);
+        await client.query(
+          'UPDATE public.venta SET saldo_pendiente = GREATEST(0, saldo_pendiente - $1) WHERE idventa = $2',
+          [aplicar, row.idventa]
+        );
+        restante = Number((restante - aplicar).toFixed(2));
+      }
+    }
+
     const pagoRes = await client.query(
       `INSERT INTO public.pagos_cliente_credito
-        (id_cliente_credito, tipo, monto, metodo_pago, referencia, notas)
-       VALUES ($1, 'abono', $2, $3, $4, $5)
+        (id_cliente_credito, id_venta, tipo, monto, saldo_resultante, metodo_pago, referencia, notas, empleado, caja, fecha)
+       VALUES ($1, $2, 'abono', $3, $4, $5, $6, $7, $8, $9, COALESCE($10::timestamptz, now()))
        RETURNING *`,
-      [id, monto, metodo_pago, referencia, notas]
+      [
+        id,
+        id_venta,
+        monto,
+        nuevoSaldo,
+        metodo_pago,
+        referencia || (id_venta ? `Ticket #${id_venta}` : 'Abono a saldo'),
+        notas,
+        empleado,
+        caja,
+        fechaInput ? `${fechaInput}T${new Date().toTimeString().slice(0, 8)}` : null,
+      ]
     );
 
     const updRes = await client.query(
       `UPDATE public.clientes_credito
-       SET saldo_actual = GREATEST(0, saldo_actual - $1), updated_at = now()
+       SET saldo_actual = $1, updated_at = now()
        WHERE id = $2
        RETURNING *`,
-      [monto, id]
+      [nuevoSaldo, id]
     );
 
     await client.query('COMMIT');
@@ -314,6 +459,7 @@ const registrarAbono = async (req, res) => {
 
 module.exports = {
   getClientesCredito,
+  getTicketsPendientes,
   getHistorialPagos,
   createClienteCredito,
   updateClienteCredito,

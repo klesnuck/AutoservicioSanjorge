@@ -40,9 +40,11 @@ const getVentas = async (req, res) => {
  * metodo_pago: 1 = Efectivo, 2 = Tarjeta, 3 = Crédito
  */
 const createVenta = async (req, res) => {
-  const { idUsuarios, id_cliente_credito, metodo_pago, total, productos } = req.body;
+  const { idUsuarios, id_cliente_credito, metodo_pago, total, productos, empleado, caja } = req.body;
   const totalNum = Number(total || 0);
   const esCredito = Number(metodo_pago) === 3;
+  const empleadoNombre = String(empleado || 'Administrador').trim();
+  const cajaNombre = String(caja || 'Servidor').trim();
 
   if (esCredito && !id_cliente_credito) {
     return res.status(400).json({
@@ -54,6 +56,8 @@ const createVenta = async (req, res) => {
 
   try {
     await client.query('BEGIN');
+
+    let saldoAnterior = 0;
 
     // Validar crédito disponible si la venta es a crédito
     if (esCredito) {
@@ -71,12 +75,13 @@ const createVenta = async (req, res) => {
       }
 
       const cli = cliRes.rows[0];
+      saldoAnterior = Number(cli.saldo_actual || 0);
       if (!cli.credito_activo) {
         await client.query('ROLLBACK');
         return res.status(400).json({ error: 'El crédito de este cliente está suspendido.' });
       }
 
-      const disponible = Number(cli.limite_credito || 0) - Number(cli.saldo_actual || 0);
+      const disponible = Number(cli.limite_credito || 0) - saldoAnterior;
       if (totalNum > disponible) {
         await client.query('ROLLBACK');
         return res.status(400).json({
@@ -87,9 +92,17 @@ const createVenta = async (req, res) => {
 
     // 1. Insertar Venta
     const resultVenta = await client.query(
-      `INSERT INTO Venta (idUsuarios, id_cliente_credito, metodo_pago, total)
-       VALUES ($1, $2, $3, $4) RETURNING idVenta`,
-      [idUsuarios || null, esCredito ? id_cliente_credito : null, metodo_pago, Math.round(totalNum)]
+      `INSERT INTO Venta (idUsuarios, id_cliente_credito, metodo_pago, total, saldo_pendiente, caja, empleado)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING idVenta`,
+      [
+        idUsuarios || null,
+        esCredito ? id_cliente_credito : null,
+        metodo_pago,
+        Math.round(totalNum),
+        esCredito ? totalNum : 0,
+        cajaNombre,
+        empleadoNombre,
+      ]
     );
     const idVenta = resultVenta.rows[0].idventa;
 
@@ -113,20 +126,21 @@ const createVenta = async (req, res) => {
       );
     }
 
-    // 3. Si es venta a crédito, cargar al saldo del cliente y registrar movimiento
+    // 3. Si es venta a crédito, cargar al saldo del cliente y registrar movimiento con saldo resultante
     if (esCredito) {
+      const nuevoSaldo = Number((saldoAnterior + totalNum).toFixed(2));
       await client.query(
         `UPDATE public.clientes_credito
-         SET saldo_actual = saldo_actual + $1, updated_at = now()
+         SET saldo_actual = $1, updated_at = now()
          WHERE id = $2`,
-        [totalNum, id_cliente_credito]
+        [nuevoSaldo, id_cliente_credito]
       );
 
       await client.query(
         `INSERT INTO public.pagos_cliente_credito
-          (id_cliente_credito, id_venta, tipo, monto, metodo_pago, referencia, notas)
-         VALUES ($1, $2, 'cargo', $3, 'Crédito', $4, 'Venta a crédito en Punto de Venta')`,
-        [id_cliente_credito, idVenta, totalNum, `Venta #${idVenta}`]
+          (id_cliente_credito, id_venta, tipo, monto, saldo_resultante, metodo_pago, referencia, notas, empleado, caja)
+         VALUES ($1, $2, 'cargo', $3, $4, 'Crédito', $5, 'Venta a crédito en Punto de Venta', $6, $7)`,
+        [id_cliente_credito, idVenta, totalNum, nuevoSaldo, `Ticket #${idVenta}`, empleadoNombre, cajaNombre]
       );
     }
 
