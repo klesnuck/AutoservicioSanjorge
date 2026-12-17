@@ -72,6 +72,11 @@ export default function AdminCitas() {
   const [reagendarCita, setReagendarCita] = useState(null); // cita a reagendar
   const [fechaReagendar, setFechaReagendar] = useState(null);
 
+  // Tabla expandible + paginación
+  const [expandedCitaId, setExpandedCitaId] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 6;
+
   const [fechasLlenas, setFechasLlenas] = useState([]);
 
   useEffect(() => {
@@ -402,6 +407,11 @@ export default function AdminCitas() {
   const confirmadasCount = citasFiltradas.filter((c) => c.estado === 'Confirmada').length;
   const totalEstimadoVista = citasFiltradas.reduce((acc, c) => acc + Number(c.costo || 0), 0);
 
+  const totalPages = Math.max(1, Math.ceil(citasFiltradas.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * PAGE_SIZE;
+  const citasPaginadas = citasFiltradas.slice(startIndex, startIndex + PAGE_SIZE);
+
   return (
     <AdminLayout activeTab="citas">
       <div className="px-4 sm:px-8 py-7 max-w-[1240px] mx-auto w-full min-w-0">
@@ -409,7 +419,7 @@ export default function AdminCitas() {
         {/* Header */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
           <div>
-            <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight">Gestión de citas</h1>
+            <h1 className="text-2xl sm:text-[28px] font-bold text-[#101C3D] tracking-tight">Gestión de citas</h1>
             <p className="text-slate-500 text-xs sm:text-sm mt-1">
               Consulta las citas y administra la atención de cada vehículo.
             </p>
@@ -421,7 +431,7 @@ export default function AdminCitas() {
             <button
               type="button"
               onClick={() => setIsModalOpen(true)}
-              className="w-full sm:w-auto bg-[#1D64F2] hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm"
+              className="w-full sm:w-auto bg-[#1D64F2] hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
             >
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-3.5 h-3.5">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
@@ -432,60 +442,63 @@ export default function AdminCitas() {
         </div>
 
         {/* 3 KPI Summary Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-5">
-          <div className="bg-white rounded-2xl border border-slate-200/80 px-5 py-4 flex items-center justify-between shadow-xs">
-            <div>
-              <div className="text-xs font-semibold text-slate-700">Citas en esta vista</div>
-              <div className="text-[11px] text-slate-400 mt-0.5">registros visibles</div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+          <div className="bg-white rounded-2xl border border-slate-200/80 px-5 py-4 shadow-xs">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Citas en esta vista
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">
+            <div className="text-2xl sm:text-[28px] font-extrabold text-[#101C3D] tabular-nums mt-1.5 leading-none">
               {String(citasFiltradas.length).padStart(2, '0')}
             </div>
+            <div className="text-[11px] text-slate-400 mt-1.5">Registros visibles</div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200/80 px-5 py-4 flex items-center justify-between shadow-xs">
-            <div>
-              <div className="text-xs font-semibold text-slate-700">Confirmadas en esta vista</div>
-              <div className="text-[11px] text-slate-400 mt-0.5">listas para gestión</div>
+          <div className="bg-white rounded-2xl border border-slate-200/80 px-5 py-4 shadow-xs">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Confirmadas en esta vista
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">
+            <div className="text-2xl sm:text-[28px] font-extrabold text-[#1D64F2] tabular-nums mt-1.5 leading-none">
               {String(confirmadasCount).padStart(2, '0')}
             </div>
+            <div className="text-[11px] text-slate-400 mt-1.5">Listas para gestión</div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200/80 px-5 py-4 flex items-center justify-between shadow-xs">
-            <div>
-              <div className="text-xs font-semibold text-slate-700">Estimado en esta vista</div>
-              <div className="text-[11px] text-slate-400 mt-0.5">MXN · suma de las citas visibles</div>
+          <div className="bg-white rounded-2xl border border-slate-200/80 px-5 py-4 shadow-xs">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Estimado en esta vista
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">
+            <div className="text-2xl sm:text-[28px] font-extrabold text-[#101C3D] tabular-nums mt-1.5 leading-none">
               ${totalEstimadoVista.toLocaleString()}
             </div>
+            <div className="text-[11px] text-slate-400 mt-1.5">MXN · suma de las citas visibles</div>
           </div>
         </div>
 
-        {/* Filters Bar */}
-        <div className="mb-5 flex flex-col sm:flex-row gap-3 min-w-0">
+        {/* Agenda de citas header */}
+        <div className="mb-3">
+          <h2 className="text-base font-bold text-[#101C3D]">Agenda de citas</h2>
+          <p className="text-xs text-slate-400 mt-0.5">Revisa las citas programadas y su estado.</p>
+        </div>
+
+        {/* Filters Card */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-3 mb-4 shadow-xs flex flex-col sm:flex-row gap-3 min-w-0">
           <div className="flex-1 min-w-0 relative">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className="w-4 h-4 absolute left-3.5 top-3 text-slate-400">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className="w-4 h-4 absolute left-3.5 top-2.5 text-slate-400">
               <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
             </svg>
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
               placeholder="Buscar por cliente o vehículo..."
-              className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs sm:text-sm text-slate-700 placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none shadow-xs"
+              className="w-full pl-10 pr-4 py-2 bg-white border border-slate-200/90 rounded-xl text-xs sm:text-sm text-slate-700 placeholder:text-slate-400 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
             />
           </div>
           <div className="w-full sm:w-48 relative">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className="w-4 h-4 absolute left-3.5 top-3 text-slate-400 pointer-events-none">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 3c2.755 0 5.455.232 8.083.678.533.09.917.556.917 1.096v1.044a2.25 2.25 0 01-.659 1.591l-5.432 5.432a2.25 2.25 0 00-.659 1.591v2.927a2.25 2.25 0 01-1.244 2.013L9.75 21v-6.568a2.25 2.25 0 00-.659-1.591L3.659 7.409A2.25 2.25 0 013 5.818V4.774c0-.54.384-1.006.917-1.096A48.32 48.32 0 0112 3z" />
-            </svg>
             <select
               value={estadoFilter}
-              onChange={(e) => setEstadoFilter(e.target.value)}
-              className="w-full pl-9 pr-8 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs sm:text-sm text-slate-700 focus:ring-2 focus:ring-blue-500 outline-none appearance-none shadow-xs"
+              onChange={(e) => { setEstadoFilter(e.target.value); setCurrentPage(1); }}
+              className="w-full pl-3.5 pr-8 py-2 bg-white border border-slate-200/90 rounded-xl text-xs sm:text-sm text-slate-700 font-medium focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none appearance-none"
             >
               <option value="Todos">Todos los estados</option>
               <option value="Confirmada">Confirmada</option>
@@ -493,7 +506,7 @@ export default function AdminCitas() {
               <option value="Reagendada">Reagendada</option>
               <option value="Cancelada">Cancelada</option>
             </select>
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 absolute right-3 top-3.5 text-slate-400 pointer-events-none">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 absolute right-3 top-3 text-slate-400 pointer-events-none">
               <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
             </svg>
           </div>
@@ -501,127 +514,199 @@ export default function AdminCitas() {
             <input
               type="date"
               value={fechaFilter}
-              onChange={(e) => setFechaFilter(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs sm:text-sm text-slate-700 focus:ring-2 focus:ring-blue-500 outline-none shadow-xs"
+              onChange={(e) => { setFechaFilter(e.target.value); setCurrentPage(1); }}
+              className="w-full px-3.5 py-2 bg-white border border-slate-200/90 rounded-xl text-xs sm:text-sm text-slate-700 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
             />
           </div>
         </div>
 
-        {/* Appointment List */}
-        {citasFiltradas.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center text-sm text-slate-400 shadow-xs">
-            No se encontraron citas con los filtros seleccionados.
-          </div>
-        ) : (
-          <div className="space-y-4 min-w-0">
-            {citasFiltradas.map(cita => {
-              const isConfirmed = cita.estado === 'Confirmada';
-              return (
-                <div key={cita.id} className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs hover:border-slate-300/90 transition-colors min-w-0 w-full">
+        {/* Appointment Table Card */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+          {citasFiltradas.length === 0 ? (
+            <div className="p-12 text-center text-sm text-slate-400">
+              No se encontraron citas con los filtros seleccionados.
+            </div>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse min-w-[820px]">
+                  <thead>
+                    <tr className="bg-[#F8FAFC] border-b border-slate-100 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      <th className="px-5 py-3.5">Cliente</th>
+                      <th className="px-4 py-3.5">Vehículo</th>
+                      <th className="px-4 py-3.5">Servicio</th>
+                      <th className="px-4 py-3.5">Fecha programada</th>
+                      <th className="px-4 py-3.5">Estado</th>
+                      <th className="px-4 py-3.5 text-right">Estimado</th>
+                      <th className="px-5 py-3.5 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {citasPaginadas.map((cita) => {
+                      const isConfirmed = cita.estado === 'Confirmada';
+                      const isExpanded = expandedCitaId === cita.id;
+                      return (
+                        <React.Fragment key={cita.id}>
+                          <tr className="hover:bg-slate-50/60 transition-colors">
+                            <td className="px-5 py-4">
+                              <div className="font-bold text-[#101C3D] text-sm leading-tight">
+                                {cita.cliente}
+                              </div>
+                              {cita.email && (
+                                <div className="text-[11px] text-slate-400 mt-0.5 truncate max-w-[200px]">
+                                  {cita.email}
+                                </div>
+                              )}
+                              {cita.telefono && (
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  {cita.telefono}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-4 font-bold text-[#101C3D] whitespace-nowrap">
+                              {cita.vehiculo}
+                            </td>
+                            <td className="px-4 py-4 text-slate-600 max-w-[200px]">
+                              <div className="truncate" title={cita.servicio}>
+                                {cita.servicio}
+                              </div>
+                            </td>
+                            <td className="px-4 py-4 text-slate-600 whitespace-nowrap">
+                              {cita.fecha}
+                            </td>
+                            <td className="px-4 py-4 whitespace-nowrap">
+                              <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold ${getBadgeColor(cita.estado)}`}>
+                                {isConfirmed && (
+                                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                                  </svg>
+                                )}
+                                {cita.estado}
+                              </span>
+                            </td>
+                            <td className="px-4 py-4 text-right font-bold text-[#101C3D] whitespace-nowrap">
+                              ${Number(cita.costo || 0).toLocaleString()} MXN
+                            </td>
+                            <td className="px-5 py-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setViewingCita(cita)}
+                                  className="text-xs font-semibold text-[#1D64F2] hover:underline cursor-pointer"
+                                >
+                                  Ver detalles
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedCitaId(isExpanded ? null : cita.id)}
+                                  title={isExpanded ? 'Ocultar acciones' : 'Mostrar acciones'}
+                                  className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                                    isExpanded
+                                      ? 'bg-[#EEF4FF] text-[#1D64F2]'
+                                      : 'bg-white border border-slate-200 text-slate-500 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <svg
+                                    className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                                    fill="none"
+                                    viewBox="0 0 24 24"
+                                    stroke="currentColor"
+                                    strokeWidth={2}
+                                  >
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                                  </svg>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
 
-                  {/* Top row: Client & Status Badge */}
-                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-5 min-w-0">
-                    <div className="min-w-0">
-                      <h3 className="font-bold text-slate-900 text-base truncate">{cita.cliente}</h3>
-                      <div className="text-xs text-slate-400 flex flex-wrap items-center gap-1.5 mt-0.5">
-                        {cita.email && <span className="truncate">{cita.email}</span>}
-                        {cita.email && cita.telefono && <span>·</span>}
-                        {cita.telefono && <span>{cita.telefono}</span>}
-                      </div>
-                    </div>
+                          {/* Fila expandible de acciones */}
+                          {isExpanded && (
+                            <tr className="bg-[#F8FAFC]/80">
+                              <td colSpan={7} className="px-5 py-3">
+                                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleReagendar(cita)}
+                                      className="bg-white hover:bg-slate-50 text-[#101C3D] border border-slate-200 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                                    >
+                                      Reagendar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleEditCitaClick(cita)}
+                                      className="bg-white hover:bg-slate-50 text-[#101C3D] border border-slate-200 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                                    >
+                                      Editar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isConfirmed}
+                                      onClick={() => handleUpdateCita(cita.id, { estado: 'Confirmada' })}
+                                      className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                                        isConfirmed
+                                          ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                                          : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 cursor-pointer'
+                                      }`}
+                                    >
+                                      Confirmar
+                                    </button>
+                                    {isConfirmed && (
+                                      <span className="text-[11px] text-slate-400 ml-1">
+                                        Cita confirmada
+                                      </span>
+                                    )}
+                                  </div>
 
-                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold shrink-0 ${getBadgeColor(cita.estado)}`}>
-                      {isConfirmed && (
-                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                        </svg>
-                      )}
-                      {cita.estado}
-                    </span>
-                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteCita(cita.id)}
+                                    className="bg-white hover:bg-red-50 text-red-600 border border-red-100 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                                  >
+                                    Eliminar cita
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
 
-                  {/* 4-column Metadata Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 pb-5 border-b border-slate-100 min-w-0">
-                    <div className="min-w-0">
-                      <div className="text-[10px] text-slate-400 font-semibold mb-1 uppercase tracking-wider">Vehículo</div>
-                      <div className="text-xs sm:text-sm font-bold text-slate-900 break-words">{cita.vehiculo}</div>
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[10px] text-slate-400 font-semibold mb-1 uppercase tracking-wider">Servicio</div>
-                      <div className="text-xs sm:text-sm font-bold text-slate-900 break-words">{cita.servicio}</div>
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[10px] text-slate-400 font-semibold mb-1 uppercase tracking-wider">Fecha programada</div>
-                      <div className="text-xs sm:text-sm font-bold text-slate-900">{cita.fecha}</div>
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[10px] text-slate-400 font-semibold mb-1 uppercase tracking-wider">Costo estimado</div>
-                      <div className="text-xs sm:text-sm font-bold text-[#1D64F2]">${Number(cita.costo || 0).toLocaleString()} MXN</div>
-                    </div>
-                  </div>
-
-                  {/* Bottom Actions Row */}
-                  <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 pt-4 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setViewingCita(cita)}
-                        className="bg-[#1D64F2] hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors"
-                      >
-                        Ver detalles
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleReagendar(cita)}
-                        className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors"
-                      >
-                        Reagendar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleEditCitaClick(cita)}
-                        className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors"
-                      >
-                        Editar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isConfirmed}
-                        onClick={() => handleUpdateCita(cita.id, { estado: 'Confirmada' })}
-                        className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                          isConfirmed
-                            ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                            : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'
-                        }`}
-                      >
-                        Confirmar
-                      </button>
-                      {isConfirmed && (
-                        <span className="text-[11px] text-slate-400 ml-1 hidden sm:inline">
-                          Cita confirmada
-                        </span>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteCita(cita.id)}
-                      className="text-red-500 hover:text-red-700 text-xs font-semibold transition-colors text-center sm:text-right pt-1 sm:pt-0"
-                    >
-                      Eliminar cita
-                    </button>
-                  </div>
-
+              {/* Pagination Footer */}
+              <div className="px-5 py-3.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+                <span>
+                  Mostrando {startIndex + 1}–{Math.min(startIndex + PAGE_SIZE, citasFiltradas.length)} de{' '}
+                  {citasFiltradas.length} {citasFiltradas.length === 1 ? 'cita' : 'citas'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 flex items-center justify-center text-slate-600 cursor-pointer"
+                  >
+                    ‹
+                  </button>
+                  <span className="text-xs font-medium text-slate-600 px-1">
+                    Página {safePage} de {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 flex items-center justify-center text-slate-600 cursor-pointer"
+                  >
+                    ›
+                  </button>
                 </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* List Footer Info */}
-        <div className="flex items-center justify-between text-[11px] text-slate-400 mt-5 px-1">
-          <span>{citasFiltradas.length} {citasFiltradas.length === 1 ? 'cita' : 'citas'} en esta vista</span>
-          <span>Ordenadas por fecha programada</span>
+              </div>
+            </>
+          )}
         </div>
 
       </div>

@@ -72,6 +72,13 @@ export default function AdminMantenimiento() {
   const [estadoHoja, setEstadoHoja] = useState('En proceso');
   const [guardandoHoja, setGuardandoHoja] = useState(false);
 
+  // Filtros, tabla expandible y paginación
+  const [busqueda, setBusqueda] = useState('');
+  const [fechaFiltro, setFechaFiltro] = useState('');
+  const [expandedMantId, setExpandedMantId] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 8;
+
   const loadData = async () => {
     try {
       const [uRes, vRes, sRes, pRes, mRes, cRes] = await Promise.all([
@@ -428,10 +435,26 @@ export default function AdminMantenimiento() {
   const totalCompletados = mantenimientos.filter(m => m.estado === 'Completado').length;
   const totalEnProceso = mantenimientos.filter(m => m.estado === 'En proceso').length;
 
-  const mantenimientosFiltrados = mantenimientos.filter(m => {
-    if (filtroEstado === 'Todos') return true;
-    return m.estado === filtroEstado;
+  const mantenimientosFiltrados = mantenimientos.filter((m) => {
+    const matchEstado = filtroEstado === 'Todos' || m.estado === filtroEstado;
+    const fechaIso = m.fecha ? new Date(m.fecha).toISOString().slice(0, 10) : '';
+    const matchFecha = !fechaFiltro || fechaIso === fechaFiltro;
+    const q = busqueda.trim().toLowerCase();
+    const servicioName = m.servicios && m.servicios.length > 0 ? m.servicios.map((s) => s.nombre).join(' ') : 'Mantenimiento general';
+    const matchQuery =
+      !q ||
+      servicioName.toLowerCase().includes(q) ||
+      (m.vehiculo || '').toLowerCase().includes(q) ||
+      (m.cliente_nombre || '').toLowerCase().includes(q) ||
+      (m.tecnico || '').toLowerCase().includes(q) ||
+      String(m.id || '').includes(q);
+    return matchEstado && matchFecha && matchQuery;
   });
+
+  const totalPages = Math.max(1, Math.ceil(mantenimientosFiltrados.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * PAGE_SIZE;
+  const mantenimientosPaginados = mantenimientosFiltrados.slice(startIndex, startIndex + PAGE_SIZE);
 
   const aprobarOrdenServicio = async (mId, nuevoEstado = 'En proceso') => {
     try {
@@ -448,224 +471,387 @@ export default function AdminMantenimiento() {
 
   return (
     <AdminLayout activeTab="mantenimiento">
-      <div className="px-4 sm:px-8 py-7 max-w-[1240px] mx-auto w-full text-left">
+      <div className="px-4 sm:px-8 py-7 max-w-[1240px] mx-auto w-full text-left min-w-0">
         {/* Header */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
           <div>
-            <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight">
-              Centro de Mantenimiento &amp; Inspección
+            <h1 className="text-2xl sm:text-[28px] font-bold text-[#101C3D] tracking-tight">
+              Gestión de mantenimiento
             </h1>
             <p className="text-slate-500 text-xs sm:text-sm mt-1">
-              Gestiona la hoja de requisitos en tiempo real y aprueba órdenes de servicio enviadas por técnicos
+              Supervisa las órdenes de servicio, aprueba trabajos y gestiona la hoja de inspección.
             </p>
           </div>
-        </div>
-
-        {/* 4 KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          <div className="bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-600">Servicios registrados</span>
-            <span className="min-w-[36px] text-center px-2.5 py-1 rounded-lg bg-slate-100 text-slate-900 text-base font-extrabold tabular-nums">
-              {mantenimientos.length}
+          <div className="flex items-center gap-2.5 w-full sm:w-auto">
+            <span className="hidden sm:inline-flex items-center px-3 py-1.5 rounded-lg bg-[#EEF4FF] text-[#1D64F2] text-[10px] font-bold uppercase tracking-wider">
+              Vista administrativa
             </span>
-          </div>
-          <div className="bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-600">Órdenes por aprobar</span>
-            <span className="min-w-[36px] text-center px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 text-base font-extrabold tabular-nums">
-              {totalPendientes}
-            </span>
-          </div>
-          <div className="bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-600">En proceso (Live)</span>
-            <span className="min-w-[36px] text-center px-2.5 py-1 rounded-lg bg-[#EEF4FF] text-[#1D64F2] text-base font-extrabold tabular-nums">
-              {totalEnProceso}
-            </span>
-          </div>
-          <div className="bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-600">Completados</span>
-            <span className="min-w-[36px] text-center px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-base font-extrabold tabular-nums">
-              {totalCompletados}
-            </span>
+            <button
+              type="button"
+              onClick={() => setShowModal(true)}
+              className="w-full sm:w-auto bg-[#1D64F2] hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-3.5 h-3.5">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+              </svg>
+              Nueva orden
+            </button>
           </div>
         </div>
 
-        {/* Contenedor principal: Órdenes de servicio */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-xs">
-          <h2 className="text-base font-bold text-slate-900 mb-4">Órdenes de servicio</h2>
-
-          {/* Pestañas de filtro */}
-          <div className="inline-flex flex-wrap bg-slate-100 p-1 rounded-xl gap-1 mb-5">
-            {[
-              { value: 'Todos', label: 'Todos' },
-              { value: 'Pendiente de Aprobación', label: `Órdenes por aprobar (${totalPendientes})` },
-              { value: 'En proceso', label: 'En proceso' },
-              { value: 'Completado', label: 'Completado' },
-            ].map((tab) => (
-              <button
-                key={tab.value}
-                type="button"
-                onClick={() => setFiltroEstado(tab.value)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                  filtroEstado === tab.value
-                    ? 'bg-[#1D64F2] text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+        {/* 4 KPI Summary Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          <div className="bg-white rounded-2xl border border-slate-200/80 px-5 py-4 shadow-xs">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Órdenes registradas
+            </div>
+            <div className="text-2xl sm:text-[28px] font-extrabold text-[#101C3D] tabular-nums mt-1.5 leading-none">
+              {String(mantenimientos.length).padStart(2, '0')}
+            </div>
+            <div className="text-[11px] text-slate-400 mt-1.5">Total en historial</div>
           </div>
 
+          <div className="bg-white rounded-2xl border border-slate-200/80 px-5 py-4 shadow-xs">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Por aprobar
+            </div>
+            <div className="text-2xl sm:text-[28px] font-extrabold text-amber-600 tabular-nums mt-1.5 leading-none">
+              {String(totalPendientes).padStart(2, '0')}
+            </div>
+            <div className="text-[11px] text-slate-400 mt-1.5">Pendientes de autorización</div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 px-5 py-4 shadow-xs">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              En proceso
+            </div>
+            <div className="text-2xl sm:text-[28px] font-extrabold text-[#1D64F2] tabular-nums mt-1.5 leading-none">
+              {String(totalEnProceso).padStart(2, '0')}
+            </div>
+            <div className="text-[11px] text-slate-400 mt-1.5">Unidades en taller</div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 px-5 py-4 shadow-xs">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Completadas
+            </div>
+            <div className="text-2xl sm:text-[28px] font-extrabold text-emerald-600 tabular-nums mt-1.5 leading-none">
+              {String(totalCompletados).padStart(2, '0')}
+            </div>
+            <div className="text-[11px] text-slate-400 mt-1.5">Servicios finalizados</div>
+          </div>
+        </div>
+
+        {/* Section title */}
+        <div className="mb-3">
+          <h2 className="text-base font-bold text-[#101C3D]">Órdenes de servicio</h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Revisa el estado de inspección, aprueba órdenes y consulta el detalle de cada unidad.
+          </p>
+        </div>
+
+        {/* Filters Card */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-3 mb-4 shadow-xs flex flex-col sm:flex-row gap-3 min-w-0">
+          <div className="flex-1 min-w-0 relative">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className="w-4 h-4 absolute left-3.5 top-2.5 text-slate-400">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+            </svg>
+            <input
+              type="text"
+              value={busqueda}
+              onChange={(e) => { setBusqueda(e.target.value); setCurrentPage(1); }}
+              placeholder="Buscar por servicio, cliente, vehículo o técnico..."
+              className="w-full pl-10 pr-4 py-2 bg-white border border-slate-200/90 rounded-xl text-xs sm:text-sm text-slate-700 placeholder:text-slate-400 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+            />
+          </div>
+          <div className="w-full sm:w-56 relative">
+            <select
+              value={filtroEstado}
+              onChange={(e) => { setFiltroEstado(e.target.value); setCurrentPage(1); }}
+              className="w-full pl-3.5 pr-8 py-2 bg-white border border-slate-200/90 rounded-xl text-xs sm:text-sm text-slate-700 font-medium focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none appearance-none"
+            >
+              <option value="Todos">Todos los estados</option>
+              <option value="Pendiente de Aprobación">Por aprobar ({totalPendientes})</option>
+              <option value="En proceso">En proceso</option>
+              <option value="Completado">Completado</option>
+            </select>
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 absolute right-3 top-3 text-slate-400 pointer-events-none">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+            </svg>
+          </div>
+          <div className="w-full sm:w-44">
+            <input
+              type="date"
+              value={fechaFiltro}
+              onChange={(e) => { setFechaFiltro(e.target.value); setCurrentPage(1); }}
+              className="w-full px-3.5 py-2 bg-white border border-slate-200/90 rounded-xl text-xs sm:text-sm text-slate-700 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Table Card */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
           {loading ? (
-            <div className="text-center py-14 text-slate-400 text-sm font-medium">
-              Cargando mantenimientos e inspecciones...
+            <div className="p-12 text-center text-slate-400 text-sm">
+              Cargando órdenes de mantenimiento...
             </div>
           ) : mantenimientosFiltrados.length === 0 ? (
-            <div className="text-center py-12 rounded-xl border border-dashed border-slate-200 text-slate-400 text-sm">
-              No hay mantenimientos ni órdenes de servicio con el filtro seleccionado.
+            <div className="p-12 text-center text-slate-400 text-sm">
+              No se encontraron órdenes con los filtros seleccionados.
             </div>
           ) : (
-            <div className="space-y-4">
-              {mantenimientosFiltrados.map(m => {
-                const servicioBaseName = m.servicios && m.servicios.length > 0 ? m.servicios[0].nombre : 'Mantenimiento General';
-                const partesArray = m.productos ? m.productos.map(p => `${p.nombre} x${p.cantidad}`) : [];
-                const totalItemsChecklist = m.checklist && m.checklist.length > 0 ? m.checklist.length : 8;
-                const itemsListos = m.checklist ? m.checklist.filter(c => c.estado === 'OK' || c.estado === 'Cambiado').length : 0;
-                const porcentajeProgreso = Math.round((itemsListos / totalItemsChecklist) * 100);
-                const esPendienteRemision = m.estado === 'Pendiente de Aprobación';
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse min-w-[860px]">
+                  <thead>
+                    <tr className="bg-[#F8FAFC] border-b border-slate-100 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      <th className="px-5 py-3.5">Servicio / Orden</th>
+                      <th className="px-4 py-3.5">Vehículo &amp; Cliente</th>
+                      <th className="px-4 py-3.5">Técnico / Fecha</th>
+                      <th className="px-4 py-3.5">Inspección</th>
+                      <th className="px-4 py-3.5">Estado</th>
+                      <th className="px-4 py-3.5 text-right">Total</th>
+                      <th className="px-5 py-3.5 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {mantenimientosPaginados.map((m) => {
+                      const servicioBaseName =
+                        m.servicios && m.servicios.length > 0
+                          ? m.servicios[0].nombre
+                          : 'Mantenimiento General';
+                      const extraServicios =
+                        m.servicios && m.servicios.length > 1 ? m.servicios.length - 1 : 0;
+                      const partesArray = m.productos
+                        ? m.productos.map((p) => `${p.nombre} x${p.cantidad}`)
+                        : [];
+                      const totalItemsChecklist =
+                        m.checklist && m.checklist.length > 0 ? m.checklist.length : 8;
+                      const itemsListos = m.checklist
+                        ? m.checklist.filter(
+                            (c) => c.estado === 'OK' || c.estado === 'Cambiado'
+                          ).length
+                        : 0;
+                      const porcentajeProgreso = Math.round(
+                        (itemsListos / totalItemsChecklist) * 100
+                      );
+                      const esPendienteRemision = m.estado === 'Pendiente de Aprobación';
+                      const isExpanded = expandedMantId === m.id;
+                      const vehiculoLimpio = (m.vehiculo || '').replace(/^[\s·-]+$/, '').trim();
+                      const clienteLimpio = (m.cliente_nombre || '').replace(/^[\s·-]+$/, '').trim();
 
-                return (
-                  <div
-                    key={m.id}
-                    className="bg-white rounded-2xl border border-slate-200/90 p-5 hover:border-slate-300 transition-colors"
-                  >
-                    {/* Top row */}
-                    <div className="flex flex-col sm:flex-row justify-between items-start gap-3 mb-4">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <h3 className="text-base font-bold text-slate-900">{servicioBaseName}</h3>
-                          <span className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold ${
-                            m.estado === 'Completado'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : m.estado === 'Pendiente de Aprobación'
-                                ? 'bg-amber-50 text-amber-700'
-                                : 'bg-[#EEF4FF] text-[#1D64F2]'
-                          }`}>
-                            {m.estado}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-400 mt-1">
-                          Orden enviada por el técnico {m.tecnico || 'Sin asignar'} · {new Date(m.fecha).toLocaleDateString('es-ES')}
-                        </p>
-                      </div>
+                      return (
+                        <React.Fragment key={m.id}>
+                          <tr className="hover:bg-slate-50/60 transition-colors">
+                            <td className="px-5 py-4">
+                              <div className="font-bold text-[#101C3D] text-sm leading-tight">
+                                {servicioBaseName}
+                                {extraServicios > 0 && (
+                                  <span className="ml-1.5 text-[11px] font-semibold text-[#1D64F2]">
+                                    +{extraServicios}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-400 mt-0.5">
+                                Orden #{m.id} ·{' '}
+                                {partesArray.length > 0
+                                  ? `${partesArray.length} refacciones`
+                                  : 'Sin refacciones'}
+                              </div>
+                            </td>
 
-                      <div className="sm:text-right shrink-0">
-                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                          Total de la orden
-                        </div>
-                        <div className="text-xl font-extrabold text-slate-900 tabular-nums">
-                          ${Number(m.costo_final || 0).toLocaleString()}
-                        </div>
-                      </div>
-                    </div>
+                            <td className="px-4 py-4">
+                              <div className="font-bold text-[#101C3D]">
+                                {vehiculoLimpio || 'Unidad registrada'}
+                              </div>
+                              <div className="text-[11px] text-slate-400 mt-0.5">
+                                {clienteLimpio ? `${clienteLimpio} · ` : ''}
+                                {m.kilometraje ? `Km: ${Number(m.kilometraje).toLocaleString()}` : 'Km no registrado'}
+                              </div>
+                            </td>
 
-                    {/* 3-column details strip */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 py-4 px-4 rounded-xl bg-slate-50/70 border border-slate-100 mb-4">
-                      <div>
-                        <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
-                          Vehículo &amp; Propietario
-                        </div>
-                        {m.vehiculo && <div className="text-xs font-bold text-slate-800">{m.vehiculo}</div>}
-                        {m.cliente_nombre && <div className="text-xs text-slate-500">{m.cliente_nombre}</div>}
-                        <div className="text-xs font-semibold text-slate-700 mt-0.5">
-                          Km: {m.kilometraje || '—'}
-                        </div>
-                      </div>
+                            <td className="px-4 py-4 whitespace-nowrap">
+                              <div className="font-medium text-slate-700">
+                                {m.tecnico || 'Sin asignar'}
+                              </div>
+                              <div className="text-[11px] text-slate-400 mt-0.5">
+                                {m.fecha ? new Date(m.fecha).toLocaleDateString('es-ES') : 'Sin fecha'}
+                              </div>
+                            </td>
 
-                      <div>
-                        <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
-                          Partes &amp; Servicios
-                        </div>
-                        {partesArray.length > 0 ? (
-                          <div className="flex flex-wrap gap-1.5">
-                            {partesArray.map((p, i) => (
-                              <span key={i} className="bg-white text-slate-700 border border-slate-200 text-[11px] font-medium px-2 py-0.5 rounded-md">
-                                {p}
+                            <td className="px-4 py-4 w-40">
+                              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1">
+                                <span>
+                                  {itemsListos}/{totalItemsChecklist}
+                                </span>
+                                <span className="text-slate-400">{porcentajeProgreso}%</span>
+                              </div>
+                              <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                                <div
+                                  className={`h-1.5 rounded-full transition-all ${
+                                    porcentajeProgreso === 100 ? 'bg-emerald-500' : 'bg-[#1D64F2]'
+                                  }`}
+                                  style={{ width: `${porcentajeProgreso}%` }}
+                                />
+                              </div>
+                            </td>
+
+                            <td className="px-4 py-4 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold ${
+                                  m.estado === 'Completado'
+                                    ? 'bg-[#d1fae5] text-[#065f46]'
+                                    : esPendienteRemision
+                                    ? 'bg-[#fef3c7] text-[#92400e]'
+                                    : 'bg-[#EEF4FF] text-[#1D64F2]'
+                                }`}
+                              >
+                                {m.estado === 'Completado' && (
+                                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                                  </svg>
+                                )}
+                                {m.estado}
                               </span>
-                            ))}
-                          </div>
-                        ) : (
-                          <p className="text-xs font-semibold text-slate-700">Sin refacciones cargadas</p>
-                        )}
-                      </div>
+                            </td>
 
-                      <div>
-                        <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
-                          Progreso de inspección
-                        </div>
-                        <div className="text-xs font-semibold text-slate-700 mb-1.5">
-                          {itemsListos} de {totalItemsChecklist} requisitos verificados
-                        </div>
-                        <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden">
-                          <div
-                            className="bg-[#1D64F2] h-1.5 rounded-full transition-all duration-300"
-                            style={{ width: `${porcentajeProgreso}%` }}
-                          />
-                        </div>
-                      </div>
-                    </div>
+                            <td className="px-4 py-4 text-right font-bold text-[#101C3D] whitespace-nowrap">
+                              ${Number(m.costo_final || 0).toLocaleString()} MXN
+                            </td>
 
-                    {/* Action row */}
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => abrirHojaTrabajo(m)}
-                        className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors"
-                      >
-                        <span>Hoja de requisitos</span>
-                        <span>→</span>
-                      </button>
+                            <td className="px-5 py-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => abrirHojaTrabajo(m)}
+                                  className="text-xs font-semibold text-[#1D64F2] hover:underline cursor-pointer"
+                                >
+                                  Hoja de requisitos
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedMantId(isExpanded ? null : m.id)}
+                                  title={isExpanded ? 'Ocultar acciones' : 'Mostrar acciones'}
+                                  className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                                    isExpanded
+                                      ? 'bg-[#EEF4FF] text-[#1D64F2]'
+                                      : 'bg-white border border-slate-200 text-slate-500 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <svg
+                                    className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                                    fill="none"
+                                    viewBox="0 0 24 24"
+                                    stroke="currentColor"
+                                    strokeWidth={2}
+                                  >
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                                  </svg>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        {esPendienteRemision ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => aprobarOrdenServicio(m.id, 'En proceso')}
-                              className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold transition-colors shadow-xs"
-                            >
-                              Aprobar orden
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => aprobarOrdenServicio(m.id, 'Completado')}
-                              className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors"
-                            >
-                              Aprobar y completar
-                            </button>
-                          </>
-                        ) : m.estado !== 'Completado' ? (
-                          <button
-                            type="button"
-                            onClick={() => aprobarOrdenServicio(m.id, 'Completado')}
-                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors shadow-xs"
-                          >
-                            Marcar como completado
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                          {/* Fila expandible de acciones y refacciones */}
+                          {isExpanded && (
+                            <tr className="bg-[#F8FAFC]/80">
+                              <td colSpan={7} className="px-5 py-3.5">
+                                <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                                      Refacciones:
+                                    </span>
+                                    {partesArray.length > 0 ? (
+                                      partesArray.map((p, i) => (
+                                        <span
+                                          key={i}
+                                          className="bg-white text-slate-700 border border-slate-200 text-[11px] font-medium px-2 py-0.5 rounded-md"
+                                        >
+                                          {p}
+                                        </span>
+                                      ))
+                                    ) : (
+                                      <span className="text-xs text-slate-400">
+                                        Sin refacciones cargadas
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                    {esPendienteRemision ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => aprobarOrdenServicio(m.id, 'En proceso')}
+                                          className="px-3.5 py-1.5 rounded-lg bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                                        >
+                                          Aprobar orden
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => aprobarOrdenServicio(m.id, 'Completado')}
+                                          className="px-3.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-[#101C3D] border border-slate-200 text-xs font-semibold transition-colors cursor-pointer"
+                                        >
+                                          Aprobar y completar
+                                        </button>
+                                      </>
+                                    ) : m.estado !== 'Completado' ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => aprobarOrdenServicio(m.id, 'Completado')}
+                                        className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                                      >
+                                        Marcar como completado
+                                      </button>
+                                    ) : (
+                                      <span className="text-[11px] text-emerald-700 font-semibold">
+                                        Orden finalizada
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Pagination Footer */}
+              <div className="px-5 py-3.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+                <span>
+                  Mostrando {startIndex + 1}–
+                  {Math.min(startIndex + PAGE_SIZE, mantenimientosFiltrados.length)} de{' '}
+                  {mantenimientosFiltrados.length}{' '}
+                  {mantenimientosFiltrados.length === 1 ? 'orden' : 'órdenes'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 flex items-center justify-center text-slate-600 cursor-pointer"
+                  >
+                    ‹
+                  </button>
+                  <span className="text-xs font-medium text-slate-600 px-1">
+                    Página {safePage} de {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 flex items-center justify-center text-slate-600 cursor-pointer"
+                  >
+                    ›
+                  </button>
+                </div>
+              </div>
+            </>
           )}
-
-          {/* Footer info inside main card */}
-          <div className="flex items-center justify-between text-[11px] text-slate-400 mt-5 pt-4 border-t border-slate-100">
-            <span>{mantenimientos.length} servicios registrados</span>
-            <span>{totalPendientes} órdenes pendientes de aprobación</span>
-          </div>
         </div>
       </div>
 
