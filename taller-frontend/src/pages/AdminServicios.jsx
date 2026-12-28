@@ -34,12 +34,13 @@ export default function AdminServicios() {
 
   const [selectedServiceId, setSelectedServiceId] = useState(null);
 
-  // Formulario de asociación Vehículo (Marca + Modelo + Año + Motor) + Refacciones
+  // Formulario de asociación Vehículo (Marca + Modelo + Año + Motor + Tiempo) + Refacciones
   const [assocForm, setAssocForm] = useState({
     idMarcas: '',
     idModelos: '',
     idAnio: '',
     idMotores: '',
+    tiempo: '1',
   });
   const [assocRefacciones, setAssocRefacciones] = useState([]);
   const [assocProdId, setAssocProdId] = useState('');
@@ -145,7 +146,9 @@ export default function AdminServicios() {
     [assocRefacciones]
   );
 
-  const precioCalculadoAssoc = manoObraBase + subtotalAssocRefacciones;
+  const tiempoAssoc = Math.max(0.1, Number(assocForm.tiempo || 1));
+  const manoObraTotalAssoc = Number((manoObraBase * tiempoAssoc).toFixed(2));
+  const precioCalculadoAssoc = Number((manoObraTotalAssoc + subtotalAssocRefacciones).toFixed(2));
 
   // Resultados filtrados para el buscador de refacciones del vehículo (máx 25)
   const assocProdMatches = useMemo(() => {
@@ -176,7 +179,7 @@ export default function AdminServicios() {
   }, [productos, modalProdSearch]);
 
   const resetAssocForm = () => {
-    setAssocForm({ idMarcas: '', idModelos: '', idAnio: '', idMotores: '' });
+    setAssocForm({ idMarcas: '', idModelos: '', idAnio: '', idMotores: '', tiempo: '1' });
     setModelosAssoc([]);
     setAssocRefacciones([]);
     setAssocProdId('');
@@ -260,6 +263,7 @@ export default function AdminServicios() {
         idModelos: Number(assocForm.idModelos),
         idAnio: assocForm.idAnio ? Number(assocForm.idAnio) : null,
         idMotores: Number(assocForm.idMotores),
+        tiempo: Math.max(0.1, Number(assocForm.tiempo || 1)),
         refacciones: assocRefacciones.map((r) => ({ id: r.id, cantidad: r.cantidad })),
       };
 
@@ -298,6 +302,7 @@ export default function AdminServicios() {
       idModelos: item.idModelos ? String(item.idModelos) : '',
       idAnio: item.idAnio ? String(item.idAnio) : '',
       idMotores: item.idMotores ? String(item.idMotores) : '',
+      tiempo: String(item.tiempo ?? 1),
     });
     setAssocRefacciones(
       Array.isArray(item.refacciones)
@@ -761,8 +766,8 @@ export default function AdminServicios() {
                       onSubmit={handleAsociarVehiculo}
                       className="mt-4 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-4 space-y-4"
                     >
-                      {/* Fila 1: Marca, Modelo, Año y Motor */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      {/* Fila 1: Marca, Modelo, Año, Motor y Tiempo */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                         <div>
                           <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
                             MARCA *
@@ -857,6 +862,24 @@ export default function AdminServicios() {
                               );
                             })}
                           </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                            TIEMPO (FACTOR MO) *
+                          </label>
+                          <input
+                            type="number"
+                            required
+                            step="0.1"
+                            min="0.1"
+                            value={assocForm.tiempo}
+                            onChange={(e) =>
+                              setAssocForm((prev) => ({ ...prev, tiempo: e.target.value }))
+                            }
+                            placeholder="Ej. 1.3"
+                            className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-[#101C3D] focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                          />
                         </div>
                       </div>
 
@@ -1006,7 +1029,8 @@ export default function AdminServicios() {
                           <span className="text-slate-500">
                             Mano de obra:{' '}
                             <strong className="text-[#101C3D]">
-                              ${manoObraBase.toLocaleString()}
+                              ${manoObraBase.toLocaleString()} × {tiempoAssoc} = $
+                              {manoObraTotalAssoc.toLocaleString()}
                             </strong>
                           </span>
                           <span className="text-slate-300">+</span>
@@ -1111,8 +1135,13 @@ export default function AdminServicios() {
                                     ${Number(item.precioTotal || 0).toLocaleString()} MXN
                                   </div>
                                   <div className="text-[11px] text-slate-400 mt-0.5">
-                                    MO ${Number(item.manoObra || 0).toLocaleString()} + Ref $
-                                    {Number(item.subtotalRefacciones || 0).toLocaleString()}
+                                    MO ${Number(item.manoObra || 0).toLocaleString()} ×{' '}
+                                    {Number(item.tiempo ?? 1)} = $
+                                    {Number(
+                                      item.manoObraTotal ??
+                                        Number(item.manoObra || 0) * Number(item.tiempo ?? 1)
+                                    ).toLocaleString()}{' '}
+                                    + Ref ${Number(item.subtotalRefacciones || 0).toLocaleString()}
                                   </div>
                                 </td>
                                 <td className="py-3.5 pl-4 text-right text-xs text-slate-500 whitespace-nowrap">

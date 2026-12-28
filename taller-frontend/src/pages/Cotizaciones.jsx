@@ -1,7 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import AdminLayout from '../layouts/AdminLayout';
 import { useToast } from '../components/Toast';
-import { fetchCotizaciones, createCotizacion, fetchServicios, fetchVehiculos, deleteCotizacion } from '../utils/api';
+import {
+  fetchCotizaciones,
+  createCotizacion,
+  fetchServicios,
+  fetchVehiculos,
+  deleteCotizacion,
+} from '../utils/api';
+
+const PAGE_SIZE = 10;
+
+const formatMoney = (v) =>
+  Number(v || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function Cotizaciones() {
   const toast = useToast();
@@ -9,12 +20,16 @@ export default function Cotizaciones() {
   const [cotizaciones, setCotizaciones] = useState([]);
   const [serviciosList, setServiciosList] = useState([]);
   const [loadingQuotes, setLoadingQuotes] = useState(true);
-  const [stats, setStats] = useState({ activas: 0, aceptadas: 0, pendientes: 0, valorTotal: 0 });
-  const [detalleModal, setDetalleModal] = useState(null); // cotización seleccionada
-  const [vehiculosTodos, setVehiculosTodos] = useState([]); // all vehicles for email lookup
-  const [vehiculosCliente, setVehiculosCliente] = useState([]); // filtered by client email
+  const [detalleModal, setDetalleModal] = useState(null);
+  const [vehiculosTodos, setVehiculosTodos] = useState([]);
+  const [vehiculosCliente, setVehiculosCliente] = useState([]);
 
-  // Modal State
+  // Filtros y pestañas
+  const [estadoTab, setEstadoTab] = useState('Todas'); // 'Todas' | 'Pendiente' | 'Aceptada' | 'Enviada'
+  const [busqueda, setBusqueda] = useState('');
+  const [pagina, setPagina] = useState(1);
+
+  // Estado Modal Nueva Cotización
   const [newQuoteForm, setNewQuoteForm] = useState({
     cliente: '',
     email: '',
@@ -23,60 +38,55 @@ export default function Cotizaciones() {
     servicios: [],
     manoObra: '',
     refacciones: '',
-    validaHasta: ''
+    validaHasta: new Date().toISOString().slice(0, 10),
   });
 
   const loadCotizaciones = async () => {
     setLoadingQuotes(true);
     try {
       const data = await fetchCotizaciones();
-      const mapped = data.map((item) => {
+      const mapped = (Array.isArray(data) ? data : []).map((item) => {
         let extrCliente = item.cliente;
         let extrVehiculo = item.vehiculo;
         let extrServicio = item.servicio;
         let extrEmail = item.email;
 
         if (item.detalles && item.detalles.includes('Cliente:')) {
-           const parts = item.detalles.split(' | ');
-           parts.forEach(p => {
-             if (p.startsWith('Cliente:')) {
-               const cInfo = p.replace('Cliente:', '').split('-');
-               extrCliente = cInfo[0].trim();
-               if (cInfo[1]) extrEmail = cInfo[1].trim();
-             }
-             if (p.startsWith('Vehículo:')) {
-               extrVehiculo = p.replace('Vehículo:', '').trim();
-             }
-             if (p.startsWith('Servicios:')) {
-               extrServicio = p.replace('Servicios:', '').trim();
-             }
-           });
+          const parts = item.detalles.split(' | ');
+          parts.forEach((p) => {
+            if (p.startsWith('Cliente:')) {
+              const cInfo = p.replace('Cliente:', '').split('-');
+              extrCliente = cInfo[0].trim();
+              if (cInfo[1]) extrEmail = cInfo[1].trim();
+            }
+            if (p.startsWith('Vehículo:')) {
+              extrVehiculo = p.replace('Vehículo:', '').trim();
+            }
+            if (p.startsWith('Servicios:')) {
+              extrServicio = p.replace('Servicios:', '').trim();
+            }
+          });
         }
 
-        const finalCliente = extrCliente && extrCliente.trim() !== '' ? extrCliente : `Cliente sin registro`;
+        const finalCliente =
+          extrCliente && extrCliente.trim() !== '' ? extrCliente : 'Cliente sin registro';
 
         return {
           ...item,
           id: item.id,
           cliente: finalCliente,
-          email: extrEmail || 'No disponible',
+          email: extrEmail || '',
           servicio: extrServicio || 'Servicio no asignado',
           vehiculo: extrVehiculo || 'Vehículo no asignado',
           estado: item.estado || 'Pendiente',
-          fecha: item.fecha ? new Date(item.fecha).toLocaleDateString('es-ES') : 'Sin fecha',
-          validaHasta: item.fecha ? new Date(item.fecha).toLocaleDateString('es-ES') : 'Sin fecha',
-          manoObra: item.totalEstimado || 0,
+          fecha: item.fecha ? new Date(item.fecha).toLocaleDateString('es-MX') : 'Sin fecha',
+          validaHasta: item.fecha ? new Date(item.fecha).toLocaleDateString('es-MX') : 'Sin fecha',
+          manoObra: Number(item.totalEstimado || 0),
           refacciones: 0,
-          total: item.totalEstimado || 0,
-          avatar: finalCliente.charAt(0).toUpperCase(),
+          total: Number(item.totalEstimado || 0),
         };
       });
       setCotizaciones(mapped);
-      const activas = mapped.length;
-      const aceptadas = mapped.filter((item) => item.estado === 'Aceptada').length;
-      const pendientes = mapped.filter((item) => item.estado === 'Enviada' || item.estado === 'Pendiente').length;
-      const valorTotal = mapped.reduce((sum, item) => sum + Number(item.total || 0), 0);
-      setStats({ activas, aceptadas, pendientes, valorTotal });
     } catch (error) {
       console.error('Error cargando cotizaciones:', error);
       setCotizaciones([]);
@@ -87,27 +97,73 @@ export default function Cotizaciones() {
 
   useEffect(() => {
     loadCotizaciones();
-    fetchServicios().then(data => {
-      const mapped = (data || []).map(s => ({
-        id: s.idservicios,
-        nombre: s.nombre,
-        manoObra: Number(s.mano_obra) || 0,
-        refacciones: Number(s.refacciones_estimadas) || 0,
-        total: (Number(s.mano_obra) || 0) + (Number(s.refacciones_estimadas) || 0)
-      }));
-      setServiciosList(mapped);
-    }).catch(console.error);
-    fetchVehiculos().then(data => setVehiculosTodos(data || [])).catch(console.error);
+    fetchServicios()
+      .then((data) => {
+        const mapped = (Array.isArray(data) ? data : []).map((s) => {
+          const id = s.id ?? s.idservicios ?? s.idServicios;
+          const manoObra = Number(s.manoObra ?? s.manoobra ?? s.mano_obra ?? s.costo ?? 0);
+          const refacciones = Number(
+            s.refaccionesEstimadas ?? s.refaccionesestimadas ?? s.refacciones_estimadas ?? 0
+          );
+          return {
+            id,
+            nombre: s.nombre,
+            manoObra,
+            refacciones,
+            total: manoObra + refacciones,
+          };
+        });
+        setServiciosList(mapped);
+      })
+      .catch(console.error);
+    fetchVehiculos()
+      .then((data) => setVehiculosTodos(Array.isArray(data) ? data : []))
+      .catch(console.error);
   }, []);
 
-  // When email changes in the new quote form, filter client vehicles
+  const stats = useMemo(() => {
+    const activas = cotizaciones.length;
+    const aceptadas = cotizaciones.filter((c) => c.estado === 'Aceptada').length;
+    const pendientes = cotizaciones.filter(
+      (c) => c.estado === 'Pendiente' || c.estado === 'Enviada'
+    ).length;
+    const valorTotal = cotizaciones.reduce((sum, c) => sum + Number(c.total || 0), 0);
+    return { activas, aceptadas, pendientes, valorTotal };
+  }, [cotizaciones]);
+
+  const cotizacionesFiltradas = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    return cotizaciones.filter((c) => {
+      const matchEstado = estadoTab === 'Todas' || c.estado === estadoTab;
+      const matchQuery =
+        !q ||
+        String(c.id || '').includes(q) ||
+        (c.cliente || '').toLowerCase().includes(q) ||
+        (c.email || '').toLowerCase().includes(q) ||
+        (c.vehiculo || '').toLowerCase().includes(q) ||
+        (c.servicio || '').toLowerCase().includes(q);
+      return matchEstado && matchQuery;
+    });
+  }, [cotizaciones, estadoTab, busqueda]);
+
+  const totalPaginas = Math.max(1, Math.ceil(cotizacionesFiltradas.length / PAGE_SIZE));
+  const paginaSegura = Math.min(pagina, totalPaginas);
+  const cotizacionesPaginadas = cotizacionesFiltradas.slice(
+    (paginaSegura - 1) * PAGE_SIZE,
+    paginaSegura * PAGE_SIZE
+  );
+
+  const handleNewQuoteChange = (field, value) => {
+    setNewQuoteForm((prev) => ({ ...prev, [field]: value }));
+  };
+
   const handleEmailChange = (email) => {
     handleNewQuoteChange('email', email);
     handleNewQuoteChange('vehiculo', '');
     handleNewQuoteChange('idVehiculos', '');
     if (email) {
       const matches = vehiculosTodos.filter(
-        v => (v.propietario_correo || '').toLowerCase() === email.toLowerCase()
+        (v) => (v.propietario_correo || '').toLowerCase() === email.toLowerCase()
       );
       setVehiculosCliente(matches);
     } else {
@@ -115,13 +171,20 @@ export default function Cotizaciones() {
     }
   };
 
-  const handleNewQuoteChange = (field, value) => {
-    setNewQuoteForm((prev) => ({ ...prev, [field]: value }));
-  };
+  const handleCreateQuote = async (e) => {
+    if (e) e.preventDefault();
+    if (!newQuoteForm.cliente.trim()) {
+      toast.warning('Ingresa el nombre del cliente.');
+      return;
+    }
 
-  const handleCreateQuote = async () => {
-    const totalEstimado = Number(newQuoteForm.manoObra || 0) + Number(newQuoteForm.refacciones || 0);
-    const sNombres = serviciosList.filter(s => newQuoteForm.servicios.includes(s.id)).map(s => s.nombre).join(', ') || 'Cotización General';
+    const totalEstimado =
+      Number(newQuoteForm.manoObra || 0) + Number(newQuoteForm.refacciones || 0);
+    const sNombres =
+      serviciosList
+        .filter((s) => newQuoteForm.servicios.includes(s.id))
+        .map((s) => s.nombre)
+        .join(', ') || 'Cotización General';
     const vehiculoLabel = newQuoteForm.vehiculo || 'No especificado';
     const detallesStr = `Cliente: ${newQuoteForm.cliente} - ${newQuoteForm.email} | Vehículo: ${vehiculoLabel} | Servicios: ${sNombres}`;
 
@@ -134,7 +197,7 @@ export default function Cotizaciones() {
         total_estimado: totalEstimado,
         fecha: newQuoteForm.validaHasta || new Date().toISOString().slice(0, 10),
         detalles: detallesStr,
-        estado: 'Pendiente'
+        estado: 'Pendiente',
       });
       setIsModalOpen(false);
       setNewQuoteForm({
@@ -145,11 +208,11 @@ export default function Cotizaciones() {
         servicios: [],
         manoObra: '',
         refacciones: '',
-        validaHasta: ''
+        validaHasta: new Date().toISOString().slice(0, 10),
       });
       setVehiculosCliente([]);
       loadCotizaciones();
-      toast.success('La cotización ha sido creada exitosamente.');
+      toast.success('Cotización creada correctamente.');
     } catch (error) {
       console.error('No se pudo crear la cotización:', error);
       toast.error('Error al crear la cotización. Intenta de nuevo.');
@@ -169,195 +232,326 @@ export default function Cotizaciones() {
     }
   };
 
-  const getStatusColor = (status) => {
+  const getStatusClass = (status) => {
     switch (status) {
-      case 'Enviada': return 'bg-blue-100 text-blue-700';
-      case 'Aceptada': return 'bg-green-100 text-green-700';
-      case 'Pendientes': return 'bg-orange-100 text-orange-700';
-      default: return 'bg-gray-100 text-gray-700';
+      case 'Aceptada':
+        return 'bg-emerald-50 text-emerald-700 border border-emerald-200/70';
+      case 'Enviada':
+        return 'bg-[#EEF4FF] text-[#1D64F2] border border-[#BFDBFE]';
+      default:
+        return 'bg-amber-50 text-amber-800 border border-amber-200/70';
     }
   };
 
   return (
     <AdminLayout activeTab="cotizaciones">
-      <div className="p-4 md:p-8">
-
-        {/* Header */}
-        <div className="flex justify-between items-start mb-8">
+      <div className="px-4 sm:px-6 py-5 w-full text-left space-y-5">
+        {/* Encabezado formal */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <h1 className="text-3xl font-bold text-gray-900 mb-2">Gestión de Cotizaciones</h1>
-            <p className="text-gray-500">Administra las cotizaciones en el sistema</p>
+            <h1 className="text-xl sm:text-2xl font-bold text-[#101C3D] tracking-tight">
+              Cotizaciones
+            </h1>
+            <p className="text-slate-500 text-xs mt-0.5">
+              Consulta, crea y administra presupuestos emitidos para los clientes del taller.
+            </p>
           </div>
           <button
+            type="button"
             onClick={() => setIsModalOpen(true)}
-            className="bg-blue-600 text-white px-5 py-2.5 rounded-lg text-sm font-bold hover:bg-blue-700 transition-colors flex items-center gap-2 shadow-sm"
+            className="self-start sm:self-auto px-4 py-2 rounded-md bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
           >
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-4 h-4">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-            </svg>
-            Nueva cotización
+            + Nueva cotización
           </button>
         </div>
 
-        {/* Stats Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-10">
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
-            <div className="text-3xl font-bold text-blue-600 mb-1">{stats.activas}</div>
-            <div className="text-sm font-medium text-gray-500">Cotizaciones activas</div>
+        {/* 4 KPIs formales */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="bg-white border border-slate-200 rounded-md p-4">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Cotizaciones registradas
+            </div>
+            <div className="text-2xl font-extrabold text-[#101C3D] mt-1 tabular-nums">
+              {stats.activas}
+            </div>
           </div>
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
-            <div className="text-3xl font-bold text-green-500 mb-1">{stats.aceptadas}</div>
-            <div className="text-sm font-medium text-gray-500">Aceptadas</div>
+          <div className="bg-white border border-slate-200 rounded-md p-4">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Aceptadas
+            </div>
+            <div className="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">
+              {stats.aceptadas}
+            </div>
           </div>
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
-            <div className="text-3xl font-bold text-orange-400 mb-1">{stats.pendientes}</div>
-            <div className="text-sm font-medium text-gray-500">Pendientes</div>
+          <div className="bg-white border border-slate-200 rounded-md p-4">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Pendientes
+            </div>
+            <div className="text-2xl font-extrabold text-amber-700 mt-1 tabular-nums">
+              {stats.pendientes}
+            </div>
           </div>
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
-            <div className="text-3xl font-bold text-blue-600 mb-1">${stats.valorTotal}</div>
-            <div className="text-sm font-medium text-gray-500">Valor total cotizado</div>
+          <div className="bg-white border border-slate-200 rounded-md p-4">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Valor total cotizado
+            </div>
+            <div className="text-2xl font-extrabold text-[#1D64F2] mt-1 tabular-nums">
+              ${Math.round(stats.valorTotal).toLocaleString('es-MX')}
+            </div>
           </div>
         </div>
 
-        {/* Main 2-Column Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        {/* Contenedor principal con pestañas de estado + buscador + tabla formal */}
+        <div className="bg-white border border-slate-200 rounded-md overflow-hidden">
+          {/* Pestañas de estado */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-[#F8FAFC] px-4">
+            <div className="flex items-center">
+              {['Todas', 'Pendiente', 'Aceptada', 'Enviada'].map((st) => {
+                const active = estadoTab === st;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => {
+                      setEstadoTab(st);
+                      setPagina(1);
+                    }}
+                    className={`px-3.5 py-3 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[#1D64F2] text-[#1D64F2] bg-white'
+                        : 'border-transparent text-slate-500 hover:text-[#101C3D]'
+                    }`}
+                  >
+                    {st === 'Todas' ? 'Todas' : `${st}s`}
+                  </button>
+                );
+              })}
+            </div>
 
-          {/* Left Column: Cotizaciones recientes */}
-          <div className="lg:col-span-2">
-            <h2 className="text-lg font-bold text-gray-900 mb-4">Cotizaciones recientes</h2>
-            <div className="space-y-6">
-              {cotizaciones.map(cot => (
-                <div key={cot.id} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden group">
-
-                  {/* Card Header Profile */}
-                  <div className="p-6 pb-4 flex justify-between items-start border-b border-gray-100">
-                    <div className="flex gap-4 items-center">
-                      <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xl">
-                        {cot.avatar}
-                      </div>
-                      <div>
-                        <h3 className="font-bold text-gray-900">{cot.cliente}</h3>
-                        <p className="text-sm text-gray-500">{cot.email}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className={`px-3 py-1 rounded-md text-xs font-bold ${getStatusColor(cot.estado)}`}>
-                        {cot.estado}
-                      </span>
-                      <button 
-                        onClick={() => handleDeleteQuote(cot.id)}
-                        className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all"
-                        title="Eliminar cotización"
-                      >
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                        </svg>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Card Details Grid */}
-                  <div className="p-6 pb-2 grid grid-cols-2 gap-y-4 text-sm">
-                    <div>
-                      <span className="text-gray-500">Servicio: </span>
-                      <span className="font-medium text-gray-800">{cot.servicio}</span>
-                    </div>
-                    <div>
-                      <span className="text-gray-500">Vehículo: </span>
-                      <span className="font-medium text-gray-800">{cot.vehiculo}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 text-gray-500">
-                      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5" />
-                      </svg>
-                      Fecha: {cot.fecha}
-                    </div>
-                    <div>
-                      <span className="text-gray-500">Válida hasta: </span>
-                      <span className="font-medium text-gray-800">{cot.validaHasta}</span>
-                    </div>
-                  </div>
-
-                  {/* Pricing Breakdown */}
-                  <div className="p-6 pt-2">
-                    <div className="flex justify-between items-center text-sm py-2 text-gray-600">
-                      <span>Mano de obra</span>
-                      <span className="font-medium text-gray-900">${cot.manoObra}</span>
-                    </div>
-                    <div className="flex justify-between items-center text-sm py-2 text-gray-600 border-b border-gray-100">
-                      <span>Refacciones</span>
-                      <span className="font-medium text-gray-900">${cot.refacciones}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-4">
-                      <span className="font-bold text-gray-900 text-lg">Total</span>
-                      <span className="font-bold text-blue-600 text-lg">${cot.total}</span>
-                    </div>
-                  </div>
-
-                  {/* Actions */}
-                  <div className="p-6 pt-0 flex gap-3">
-                    <button
-                      onClick={() => setDetalleModal(cot)}
-                      className="flex-1 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-semibold transition-colors">
-                      Ver detalles
-                    </button>
-                    <button
-                      onClick={() => handleDeleteQuote(cot.id)}
-                      className="px-4 py-2 border border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300 rounded-lg text-sm font-semibold transition-colors flex items-center gap-1.5"
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916" />
-                      </svg>
-                      Eliminar
-                    </button>
-                  </div>
-
-                </div>
-              ))}
+            <div className="py-2 w-full sm:w-72">
+              <input
+                type="text"
+                value={busqueda}
+                onChange={(e) => {
+                  setBusqueda(e.target.value);
+                  setPagina(1);
+                }}
+                placeholder="Buscar por folio, cliente, vehículo o servicio..."
+                className="w-full px-3 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-800 outline-none focus:border-[#1D64F2]"
+              />
             </div>
           </div>
 
-          {/* Right Column: Lista de Precios */}
+          {/* Tabla formal */}
+          {loadingQuotes ? (
+            <div className="p-12 text-center text-xs text-slate-400">
+              Cargando cotizaciones...
+            </div>
+          ) : cotizacionesFiltradas.length === 0 ? (
+            <div className="p-12 text-center text-xs text-slate-400">
+              No se encontraron cotizaciones con los filtros seleccionados.
+            </div>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs min-w-[780px]">
+                  <thead>
+                    <tr className="bg-[#F8FAFC] border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      <th className="py-2.5 px-4">Folio</th>
+                      <th className="py-2.5 px-3">Cliente</th>
+                      <th className="py-2.5 px-3">Vehículo</th>
+                      <th className="py-2.5 px-3">Servicios</th>
+                      <th className="py-2.5 px-3">Fecha</th>
+                      <th className="py-2.5 px-3">Estado</th>
+                      <th className="py-2.5 px-3 text-right">Total</th>
+                      <th className="py-2.5 px-4 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {cotizacionesPaginadas.map((cot) => (
+                      <tr key={cot.id} className="hover:bg-slate-50 transition-colors">
+                        <td className="py-3 px-4 font-bold text-[#1D64F2] whitespace-nowrap">
+                          #{cot.id}
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-semibold text-[#101C3D]">{cot.cliente}</div>
+                          {cot.email && (
+                            <div className="text-[11px] text-slate-400 truncate max-w-[190px]">
+                              {cot.email}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 font-medium text-slate-700 whitespace-nowrap">
+                          {cot.vehiculo}
+                        </td>
+                        <td className="py-3 px-3 text-slate-600 max-w-[220px]">
+                          <div className="truncate" title={cot.servicio}>
+                            {cot.servicio}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 text-slate-500 whitespace-nowrap">{cot.fecha}</td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${getStatusClass(cot.estado)}`}
+                          >
+                            {cot.estado}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right font-bold text-[#101C3D] tabular-nums whitespace-nowrap">
+                          ${formatMoney(cot.total)}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setDetalleModal(cot)}
+                              className="text-xs font-semibold text-[#1D64F2] hover:underline cursor-pointer"
+                            >
+                              Ver detalles
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteQuote(cot.id)}
+                              className="text-xs font-semibold text-red-600 hover:underline cursor-pointer"
+                            >
+                              Eliminar
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
 
-
+              {/* Paginación */}
+              <div className="px-4 py-3 border-t border-slate-200 bg-[#F8FAFC] flex items-center justify-between text-xs text-slate-500">
+                <span>
+                  Mostrando {(paginaSegura - 1) * PAGE_SIZE + 1}–
+                  {Math.min(paginaSegura * PAGE_SIZE, cotizacionesFiltradas.length)} de{' '}
+                  {cotizacionesFiltradas.length} cotizaciones
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={paginaSegura <= 1}
+                    onClick={() => setPagina((p) => Math.max(1, p - 1))}
+                    className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  >
+                    ‹ Anterior
+                  </button>
+                  <span className="font-medium text-slate-600">
+                    Página {paginaSegura} de {totalPaginas}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={paginaSegura >= totalPaginas}
+                    onClick={() => setPagina((p) => Math.min(totalPaginas, p + 1))}
+                    className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  >
+                    Siguiente ›
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </div>
+      </div>
 
-      {/* Detalle Modal */}
+      {/* Modal: Detalle de Cotización (estilo formal ERP) */}
       {detalleModal && (
         <div className="fixed inset-0 bg-black/50 z-[150] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
-            <div className="flex justify-between items-center p-6 border-b border-gray-100">
-              <h2 className="text-xl font-bold text-gray-900">Detalle de Cotización</h2>
-              <button onClick={() => setDetalleModal(null)} className="text-gray-400 hover:text-gray-700 p-2 rounded-lg hover:bg-gray-100 transition">
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+          <div className="bg-white rounded-md shadow-xl w-full max-w-lg overflow-hidden border border-slate-200 text-left">
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-[#F8FAFC] flex items-center justify-between">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Cotización · Folio #{detalleModal.id}
+                </div>
+                <h2 className="text-base font-bold text-[#101C3D] mt-0.5">
+                  Detalle de cotización
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetalleModal(null)}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded hover:bg-slate-200/60 cursor-pointer"
+              >
+                ✕
               </button>
             </div>
-            <div className="p-6 space-y-4">
-              <div className="grid grid-cols-2 gap-4 text-sm">
-                <div><span className="text-gray-500 block text-xs font-medium mb-0.5">Cliente</span><span className="font-semibold text-gray-900">{detalleModal.cliente}</span></div>
-                <div><span className="text-gray-500 block text-xs font-medium mb-0.5">Correo</span><span className="font-semibold text-gray-900">{detalleModal.email}</span></div>
-                <div><span className="text-gray-500 block text-xs font-medium mb-0.5">Vehículo</span><span className="font-semibold text-gray-900">{detalleModal.vehiculo}</span></div>
-                <div><span className="text-gray-500 block text-xs font-medium mb-0.5">Estado</span><span className={`px-2 py-0.5 rounded text-xs font-bold ${getStatusColor(detalleModal.estado)}`}>{detalleModal.estado}</span></div>
-                <div><span className="text-gray-500 block text-xs font-medium mb-0.5">Servicio(s)</span><span className="font-semibold text-gray-900">{detalleModal.servicio}</span></div>
-                <div><span className="text-gray-500 block text-xs font-medium mb-0.5">Fecha</span><span className="font-semibold text-gray-900">{detalleModal.fecha}</span></div>
-                <div><span className="text-gray-500 block text-xs font-medium mb-0.5">Válida hasta</span><span className="font-semibold text-gray-900">{detalleModal.validaHasta}</span></div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="border border-slate-200 rounded-md p-3.5 grid grid-cols-2 gap-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Cliente</div>
+                  <div className="font-semibold text-[#101C3D] mt-0.5">{detalleModal.cliente}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Correo</div>
+                  <div className="font-medium text-slate-700 mt-0.5 break-all">
+                    {detalleModal.email || 'No registrado'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Vehículo</div>
+                  <div className="font-semibold text-[#101C3D] mt-0.5">{detalleModal.vehiculo}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Estado</div>
+                  <span
+                    className={`inline-block mt-0.5 px-2 py-0.5 rounded text-[11px] font-semibold ${getStatusClass(detalleModal.estado)}`}
+                  >
+                    {detalleModal.estado}
+                  </span>
+                </div>
+                <div className="col-span-2">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Servicio(s)</div>
+                  <div className="font-medium text-slate-800 mt-0.5">{detalleModal.servicio}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Fecha emisión</div>
+                  <div className="font-medium text-slate-700 mt-0.5">{detalleModal.fecha}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Válida hasta</div>
+                  <div className="font-medium text-slate-700 mt-0.5">{detalleModal.validaHasta}</div>
+                </div>
               </div>
-              <div className="bg-gray-50 rounded-xl p-4 space-y-2 text-sm">
-                <div className="flex justify-between text-gray-600"><span>Mano de obra</span><span className="font-medium">${detalleModal.manoObra}</span></div>
-                <div className="flex justify-between text-gray-600 border-b border-gray-200 pb-2"><span>Refacciones</span><span className="font-medium">${detalleModal.refacciones}</span></div>
-                <div className="flex justify-between font-bold text-gray-900 pt-1"><span>Total</span><span className="text-blue-600 font-bold">${detalleModal.total}</span></div>
+
+              <div className="border border-slate-200 rounded-md p-3.5 bg-[#F8FAFC] space-y-1.5">
+                <div className="flex justify-between text-slate-600">
+                  <span>Mano de obra</span>
+                  <span className="font-semibold text-[#101C3D] tabular-nums">
+                    ${formatMoney(detalleModal.manoObra)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-600 pb-2 border-b border-slate-200">
+                  <span>Refacciones</span>
+                  <span className="font-semibold text-[#101C3D] tabular-nums">
+                    ${formatMoney(detalleModal.refacciones)}
+                  </span>
+                </div>
+                <div className="flex justify-between items-baseline pt-1">
+                  <span className="font-bold text-[#101C3D]">Total estimado</span>
+                  <span className="text-base font-extrabold text-[#1D64F2] tabular-nums">
+                    ${formatMoney(detalleModal.total)} MXN
+                  </span>
+                </div>
               </div>
             </div>
-            <div className="px-6 pb-6 flex justify-end gap-3">
-              <button 
-                onClick={() => handleDeleteQuote(detalleModal.id)} 
-                className="px-5 py-2.5 border border-red-200 text-red-600 rounded-lg text-sm font-bold hover:bg-red-50 transition"
+
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-[#F8FAFC] flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => handleDeleteQuote(detalleModal.id)}
+                className="px-3.5 py-2 rounded-md border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-semibold cursor-pointer"
               >
                 Eliminar
               </button>
-              <button 
-                onClick={() => setDetalleModal(null)} 
-                className="px-5 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-bold hover:bg-blue-700 transition"
+              <button
+                type="button"
+                onClick={() => setDetalleModal(null)}
+                className="px-4 py-2 rounded-md bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
               >
                 Cerrar
               </button>
@@ -366,218 +560,251 @@ export default function Cotizaciones() {
         </div>
       )}
 
-        {/* Modal: Nueva Cotización */}
-        {isModalOpen && (
-          <div className="fixed inset-0 bg-black/40 flex justify-center items-center z-50 p-4">
-            <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
-
-              {/* Modal Header */}
-              <div className="px-6 py-4 flex justify-between items-center border-b border-gray-100">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-lg bg-purple-100 text-purple-600 flex items-center justify-center">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
-                    </svg>
-                  </div>
-                  <h3 className="text-lg font-bold text-gray-900">Nueva cotización</h3>
+      {/* Modal: Nueva Cotización (estilo formal ERP) */}
+      {isModalOpen && (
+        <div className="fixed inset-0 bg-black/50 flex justify-center items-center z-50 p-4 overflow-y-auto">
+          <form
+            onSubmit={handleCreateQuote}
+            className="bg-white rounded-md shadow-xl w-full max-w-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[90vh] text-left"
+          >
+            {/* Header formal */}
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-[#F8FAFC] flex items-center justify-between shrink-0">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Gestión comercial · Presupuesto
                 </div>
-                <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600">
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
+                <h3 className="text-base font-bold text-[#101C3D] mt-0.5">Nueva cotización</h3>
               </div>
-
-              {/* Modal Body */}
-              <div className="p-6 overflow-y-auto space-y-6">
-
-                {/* Información del cliente */}
-                <div>
-                  <h4 className="text-sm font-bold text-gray-900 mb-3">Información del cliente</h4>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">Nombre del cliente *</label>
-                      <input
-                        type="text"
-                        placeholder="Juan Pérez García"
-                        value={newQuoteForm.cliente}
-                        onChange={(e) => handleNewQuoteChange('cliente', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                      />
-                    </div>
-                  {/* Correo electrónico + vehicle lookup */}
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">Correo electrónico *</label>
-                      <input
-                        type="email"
-                        placeholder="juan@email.com"
-                        value={newQuoteForm.email}
-                        onChange={(e) => handleEmailChange(e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Detalles del servicio */}
-                <div>
-                  <h4 className="text-sm font-bold text-gray-900 mb-3">Detalles del servicio</h4>
-                  <div className="space-y-4">
-                    {/* Vehicle selector — appears after email is entered */}
-                    {vehiculosCliente.length > 0 && (
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1.5">Vehículo del cliente *</label>
-                        <select
-                          value={newQuoteForm.idVehiculos || ''}
-                          onChange={e => {
-                            const v = vehiculosCliente.find(x => String(x.id) === String(e.target.value));
-                            handleNewQuoteChange('idVehiculos', e.target.value);
-                            handleNewQuoteChange('vehiculo', v ? `${v.marca || ''} ${v.modelo || ''} ${v.placa ? '• ' + v.placa : ''}`.trim() : '');
-                          }}
-                          className="w-full border border-gray-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white"
-                          required
-                        >
-                          <option value="">-- Selecciona el vehículo --</option>
-                          {vehiculosCliente.map(v => (
-                            <option key={v.id} value={v.id}>
-                              {v.marca || ''} {v.modelo || ''}{v.placa ? ' • ' + v.placa : ''}{v.año ? ' (' + v.año + ')' : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                    {newQuoteForm.email && vehiculosCliente.length === 0 && (
-                      <p className="text-xs text-amber-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">No se encontraron vehículos registrados para este correo. Puedes ingresar el vehículo manualmente.</p>
-                    )}
-
-                    {/* Vehículo manual (only when no client vehicles found) */}
-                    {vehiculosCliente.length === 0 && (
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1.5">Vehículo *</label>
-                        <input
-                          type="text"
-                          placeholder="Toyota Corolla 2020"
-                          value={newQuoteForm.vehiculo}
-                          onChange={(e) => handleNewQuoteChange('vehiculo', e.target.value)}
-                          className="w-full border border-gray-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                        />
-                      </div>
-                    )}
-
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">Servicios *</label>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto p-1">
-                        {serviciosList.map(s => {
-                          const isSelected = newQuoteForm.servicios?.includes(s.id);
-                          return (
-                            <label key={s.id} className={`flex items-start gap-2 p-2.5 border rounded-lg cursor-pointer transition-colors ${isSelected ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:bg-gray-50'}`}>
-                              <input
-                                type="checkbox"
-                                className="mt-0.5 rounded text-blue-600 focus:ring-blue-500"
-                                checked={isSelected || false}
-                                onChange={(e) => {
-                                  const checked = e.target.checked;
-                                  setNewQuoteForm(prev => {
-                                    const current = prev.servicios || [];
-                                    const newServicios = checked ? [...current, s.id] : current.filter(id => id !== s.id);
-
-                                    const selectedItems = serviciosList.filter(item => newServicios.includes(item.id));
-                                    const totalManoObra = selectedItems.reduce((acc, item) => acc + item.manoObra, 0);
-                                    const totalRefacciones = selectedItems.reduce((acc, item) => acc + item.refacciones, 0);
-
-                                    return {
-                                      ...prev,
-                                      servicios: newServicios,
-                                      manoObra: totalManoObra || '',
-                                      refacciones: totalRefacciones || ''
-                                    };
-                                  });
-                                }}
-                              />
-                              <div className="flex flex-col">
-                                <span className="text-sm font-medium text-gray-800 leading-tight">{s.nombre}</span>
-                                <span className="text-xs text-gray-500 mt-1">${s.total}</span>
-                              </div>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1.5">Mano de obra (MXN) *</label>
-                        <input
-                          type="number"
-                          placeholder="450"
-                          value={newQuoteForm.manoObra}
-                          onChange={(e) => handleNewQuoteChange('manoObra', e.target.value)}
-                          className="w-full border border-gray-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1.5">Partes y refacciones (MXN) *</label>
-                        <input
-                          type="number"
-                          placeholder="400"
-                          value={newQuoteForm.refacciones}
-                          onChange={(e) => handleNewQuoteChange('refacciones', e.target.value)}
-                          className="w-full border border-gray-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">Válida hasta *</label>
-                      <input
-                        type="date"
-                        value={newQuoteForm.validaHasta}
-                        onChange={(e) => handleNewQuoteChange('validaHasta', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg p-3 text-sm text-gray-600 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-
-                {/* Resumen de cotización */}
-                <div className="bg-[#f0f7ff] rounded-xl p-5 border border-[#e0f0ff]">
-                  <h4 className="flex items-center gap-2 text-sm font-bold text-blue-800 mb-3">
-                    <span className="text-blue-600 font-extrabold text-lg">$</span> Resumen de la cotización
-                  </h4>
-                  <div className="space-y-2 mb-4">
-                    <div className="flex justify-between text-xs text-blue-900">
-                      <span>Mano de obra</span>
-                      <span className="font-semibold">${newQuoteForm.manoObra || '0'} MXN</span>
-                    </div>
-                    <div className="flex justify-between text-xs text-blue-900">
-                      <span>Partes y consumibles</span>
-                      <span className="font-semibold">${newQuoteForm.refacciones || '0'} MXN</span>
-                    </div>
-                  </div>
-                  <div className="flex justify-between items-center text-sm pt-3 border-t border-blue-200/60">
-                    <span className="font-bold text-blue-900">Total estimado</span>
-                    <span className="font-bold text-blue-700 text-lg">${(Number(newQuoteForm.manoObra) + Number(newQuoteForm.refacciones)) || '0'} MXN</span>
-                  </div>
-                </div>
-
-              </div>
-
-              {/* Modal Footer */}
-              <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-3 bg-gray-50/50">
-                <button onClick={() => setIsModalOpen(false)} className="px-5 py-2.5 text-sm font-semibold text-gray-600 hover:bg-gray-100 rounded-lg transition-colors">
-                  Cancelar
-                </button>
-                <button onClick={handleCreateQuote} className="px-5 py-2.5 text-sm font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-lg transition-colors shadow-sm shadow-purple-200">
-                  Crear cotización
-                </button>
-              </div>
-
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded hover:bg-slate-200/60 cursor-pointer"
+              >
+                ✕
+              </button>
             </div>
-          </div>
-        )}
 
-      </div>
+            {/* Body */}
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              <fieldset className="border border-slate-200 rounded-md p-3.5">
+                <legend className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Datos del cliente
+                </legend>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Nombre del cliente <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Juan Pérez García"
+                      value={newQuoteForm.cliente}
+                      onChange={(e) => handleNewQuoteChange('cliente', e.target.value)}
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Correo electrónico
+                    </label>
+                    <input
+                      type="email"
+                      placeholder="juan@email.com"
+                      value={newQuoteForm.email}
+                      onChange={(e) => handleEmailChange(e.target.value)}
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset className="border border-slate-200 rounded-md p-3.5 space-y-3">
+                <legend className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Vehículo y servicios
+                </legend>
+
+                {vehiculosCliente.length > 0 ? (
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Vehículo del cliente
+                    </label>
+                    <select
+                      value={newQuoteForm.idVehiculos || ''}
+                      onChange={(e) => {
+                        const v = vehiculosCliente.find(
+                          (x) => String(x.idVehiculos ?? x.id) === String(e.target.value)
+                        );
+                        handleNewQuoteChange('idVehiculos', e.target.value);
+                        handleNewQuoteChange(
+                          'vehiculo',
+                          v
+                            ? `${v.marca || ''} ${v.modelo || ''} ${v.placa ? `· ${v.placa}` : ''}`.trim()
+                            : ''
+                        );
+                      }}
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 bg-white text-slate-800 outline-none focus:border-[#1D64F2]"
+                    >
+                      <option value="">Seleccionar vehículo...</option>
+                      {vehiculosCliente.map((v) => {
+                        const vid = v.idVehiculos ?? v.id;
+                        return (
+                          <option key={vid} value={vid}>
+                            {v.marca || ''} {v.modelo || ''}
+                            {v.placa ? ` · ${v.placa}` : ''}
+                            {v.anio ? ` (${v.anio})` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Vehículo</label>
+                    <input
+                      type="text"
+                      placeholder="Ej. Nissan Versa 2020"
+                      value={newQuoteForm.vehiculo}
+                      onChange={(e) => handleNewQuoteChange('vehiculo', e.target.value)}
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1.5">Servicios</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
+                    {serviciosList.map((s) => {
+                      const isSelected = newQuoteForm.servicios?.includes(s.id);
+                      return (
+                        <label
+                          key={s.id}
+                          className={`flex items-start gap-2 p-2.5 border rounded-md cursor-pointer transition-colors ${
+                            isSelected
+                              ? 'border-[#1D64F2] bg-[#EEF4FF]/60'
+                              : 'border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            className="mt-0.5 accent-[#1D64F2]"
+                            checked={isSelected || false}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setNewQuoteForm((prev) => {
+                                const current = prev.servicios || [];
+                                const newServicios = checked
+                                  ? [...current, s.id]
+                                  : current.filter((id) => id !== s.id);
+                                const selectedItems = serviciosList.filter((item) =>
+                                  newServicios.includes(item.id)
+                                );
+                                const totalManoObra = selectedItems.reduce(
+                                  (acc, item) => acc + item.manoObra,
+                                  0
+                                );
+                                const totalRefacciones = selectedItems.reduce(
+                                  (acc, item) => acc + item.refacciones,
+                                  0
+                                );
+                                return {
+                                  ...prev,
+                                  servicios: newServicios,
+                                  manoObra: totalManoObra || '',
+                                  refacciones: totalRefacciones || '',
+                                };
+                              });
+                            }}
+                          />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[#101C3D] leading-tight">
+                              {s.nombre}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              ${formatMoney(s.total)} MXN
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Mano de obra (MXN)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={newQuoteForm.manoObra}
+                      onChange={(e) => handleNewQuoteChange('manoObra', e.target.value)}
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Refacciones (MXN)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={newQuoteForm.refacciones}
+                      onChange={(e) => handleNewQuoteChange('refacciones', e.target.value)}
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Válida hasta</label>
+                    <input
+                      type="date"
+                      value={newQuoteForm.validaHasta}
+                      onChange={(e) => handleNewQuoteChange('validaHasta', e.target.value)}
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* Resumen */}
+              <div className="border border-slate-200 rounded-md p-3.5 bg-[#F8FAFC] flex items-center justify-between">
+                <div className="text-slate-600">
+                  Mano de obra: <strong>${formatMoney(newQuoteForm.manoObra)}</strong> · Refacciones:{' '}
+                  <strong>${formatMoney(newQuoteForm.refacciones)}</strong>
+                </div>
+                <div className="text-right">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    Total estimado
+                  </span>
+                  <span className="text-lg font-extrabold text-[#1D64F2] tabular-nums">
+                    ${formatMoney(Number(newQuoteForm.manoObra || 0) + Number(newQuoteForm.refacciones || 0))} MXN
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-[#F8FAFC] flex justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="px-4 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-md bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                Crear cotización
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </AdminLayout>
   );
 }

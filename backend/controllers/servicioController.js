@@ -50,7 +50,8 @@ const getServicios = async (req, res) => {
           sv.idanio AS "idAnio",
           an.anio AS anio,
           sv.idmotores AS "idMotores",
-          mt.tipo_motor AS motor
+          mt.tipo_motor AS motor,
+          COALESCE(sv.tiempo, 1)::numeric(6,2) AS tiempo
         FROM servicio_vehiculos sv
         JOIN marca ma ON sv.idmarcas = ma.idmarcas
         JOIN modelos mo ON sv.idmodelos = mo.idmodelos
@@ -80,12 +81,17 @@ const getServicios = async (req, res) => {
           0
         );
 
+        const tiempo = Number(v.tiempo ?? 1);
+        const manoObraTotal = Number((manoObra * tiempo).toFixed(2));
+
         return {
           ...v,
+          tiempo,
           refacciones: vehRefs,
           subtotalRefacciones,
           manoObra,
-          precioTotal: manoObra + subtotalRefacciones,
+          manoObraTotal,
+          precioTotal: Number((manoObraTotal + subtotalRefacciones).toFixed(2)),
         };
       }));
 
@@ -237,19 +243,21 @@ const saveServicioVehiculo = async (req, res) => {
   const client = await pool.connect();
   try {
     const { id } = req.params;
-    const { idMarcas, idModelos, idAnio, idMotores, refacciones } = req.body;
+    const { idMarcas, idModelos, idAnio, idMotores, tiempo, refacciones } = req.body;
 
     if (!idMarcas || !idModelos || !idMotores) {
       return res.status(400).json({ error: 'Marca, modelo y motor son obligatorios' });
     }
 
+    const tiempoVal = Math.max(0.1, Number(tiempo || 1));
+
     await client.query('BEGIN');
 
     const { rows: inserted } = await client.query(
-      `INSERT INTO servicio_vehiculos (idservicios, idmarcas, idmodelos, idanio, idmotores)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO servicio_vehiculos (idservicios, idmarcas, idmodelos, idanio, idmotores, tiempo)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id`,
-      [Number(id), Number(idMarcas), Number(idModelos), idAnio ? Number(idAnio) : null, idMotores ? Number(idMotores) : null]
+      [Number(id), Number(idMarcas), Number(idModelos), idAnio ? Number(idAnio) : null, idMotores ? Number(idMotores) : null, tiempoVal]
     );
 
     const assocId = inserted[0].id;
@@ -280,20 +288,22 @@ const updateServicioVehiculo = async (req, res) => {
   const client = await pool.connect();
   try {
     const { id, vehiculoAssocId } = req.params;
-    const { idMarcas, idModelos, idAnio, idMotores, refacciones } = req.body;
+    const { idMarcas, idModelos, idAnio, idMotores, tiempo, refacciones } = req.body;
 
     if (!idMarcas || !idModelos || !idMotores) {
       return res.status(400).json({ error: 'Marca, modelo y motor son obligatorios' });
     }
 
+    const tiempoVal = Math.max(0.1, Number(tiempo || 1));
+
     await client.query('BEGIN');
 
     const { rows: updated } = await client.query(
       `UPDATE servicio_vehiculos
-       SET idmarcas = $1, idmodelos = $2, idanio = $3, idmotores = $4
-       WHERE id = $5 AND idservicios = $6
+       SET idmarcas = $1, idmodelos = $2, idanio = $3, idmotores = $4, tiempo = $5
+       WHERE id = $6 AND idservicios = $7
        RETURNING id`,
-      [Number(idMarcas), Number(idModelos), idAnio ? Number(idAnio) : null, idMotores ? Number(idMotores) : null, Number(vehiculoAssocId), Number(id)]
+      [Number(idMarcas), Number(idModelos), idAnio ? Number(idAnio) : null, idMotores ? Number(idMotores) : null, tiempoVal, Number(vehiculoAssocId), Number(id)]
     );
 
     if (updated.length === 0) {

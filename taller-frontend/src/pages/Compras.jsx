@@ -808,106 +808,85 @@ export default function Compras() {
         );
       })()}
 
-      {/* Modal Wizard 3 Pasos: Nueva compra (Compra -> Detalle -> Pago) */}
+      {/* Modal Wizard 3 Pasos: Nueva compra (diseño formal ERP) */}
       {showModal && (
-        <div className="fixed inset-0 bg-[#101C3D]/55 backdrop-blur-[1px] z-[100] flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+        <div className="fixed inset-0 bg-[#101C3D]/55 z-[100] flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
           <div
-            className={`bg-white rounded-2xl shadow-2xl w-full ${modalMaxWidth} overflow-hidden flex flex-col max-h-[92vh] transition-all`}
+            className={`bg-white rounded-md border border-slate-200 shadow-xl w-full ${modalMaxWidth} overflow-hidden flex flex-col max-h-[92vh] transition-all text-left`}
           >
-            {/* Header + 3 Step Pill Cards */}
-            <div className="px-6 pt-6 pb-5 border-b border-slate-100 bg-white shrink-0">
-              <div className="flex items-start justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-[#F0F5FF] text-[#1D64F2] flex items-center justify-center shrink-0">
-                    <svg
-                      className="w-5 h-5"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                      strokeWidth={1.8}
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M15.75 10.5V6a3.75 3.75 0 10-7.5 0v4.5m11.356-1.993l1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 01-1.12-1.243l1.264-12A1.125 1.125 0 015.513 7.5h12.974c.576 0 1.059.435 1.119 1.007z"
-                      />
-                    </svg>
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-bold text-[#101C3D] leading-tight">
-                      Nueva compra
-                    </h2>
-                    <p className="text-xs text-slate-400 mt-0.5">{pasoSubtitulo}</p>
-                  </div>
+            {/* Header formal sin ícono flotante */}
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-[#F8FAFC] flex items-center justify-between gap-4 shrink-0">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Gestión comercial · Registro de compra
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowModal(false)}
-                  className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg transition-colors cursor-pointer"
-                >
-                  ✕
-                </button>
+                <h2 className="text-base sm:text-lg font-bold text-[#101C3D] leading-tight mt-0.5">
+                  Nueva compra
+                </h2>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowModal(false)}
+                className="text-slate-400 hover:text-slate-700 p-1.5 rounded hover:bg-slate-200/60 transition-colors cursor-pointer"
+                title="Cerrar"
+              >
+                ✕
+              </button>
+            </div>
 
-              {/* 3 tarjetas de pasos iguales al diseño */}
-              <div className="grid grid-cols-3 gap-3 mt-5">
-                {[
-                  { num: 1, label: 'Compra' },
-                  { num: 2, label: 'Detalle' },
-                  { num: 3, label: 'Pago' },
-                ].map((step) => {
-                  const active = paso === step.num;
-                  const completed = paso > step.num;
-                  return (
-                    <button
-                      key={step.num}
-                      type="button"
-                      onClick={() => {
-                        if (step.num < paso) setPaso(step.num);
-                        else if (step.num === 2 && idProveedor) setPaso(2);
-                        else if (step.num === 3 && idProveedor && items.length > 0) {
-                          setMontoPago(String(totalAPagar));
-                          setPaso(3);
-                        }
-                      }}
-                      className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
-                        active
-                          ? 'bg-[#F0F5FF] border-[#BFDBFE] text-[#1D64F2]'
-                          : completed
-                          ? 'bg-white border-[#BFDBFE] text-[#101C3D]'
-                          : 'bg-white border-slate-200 text-slate-500'
-                      }`}
-                    >
-                      <span
-                        className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${
-                          active || completed
-                            ? 'bg-[#1D64F2] text-white'
-                            : 'bg-slate-100 text-slate-500'
-                        }`}
-                      >
-                        {completed ? '✓' : step.num}
-                      </span>
-                      <span className="truncate">{step.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+            {/* Pestañas formales de los 3 pasos */}
+            <div className="flex items-center border-b border-slate-200 bg-white px-5 shrink-0">
+              {[
+                { num: 1, label: '1. Compra' },
+                { num: 2, label: '2. Detalle' },
+                { num: 3, label: '3. Pago' },
+              ].map((step) => {
+                const active = paso === step.num;
+                const completed = paso > step.num;
+                return (
+                  <button
+                    key={step.num}
+                    type="button"
+                    onClick={() => {
+                      if (step.num < paso) setPaso(step.num);
+                      else if (step.num === 2 && idProveedor) setPaso(2);
+                      else if (step.num === 3 && idProveedor && items.length > 0) {
+                        setMontoPago(String(totalAPagar));
+                        setPaso(3);
+                      }
+                    }}
+                    className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
+                      active
+                        ? 'border-[#1D64F2] text-[#1D64F2]'
+                        : completed
+                        ? 'border-transparent text-[#101C3D] hover:text-[#1D64F2]'
+                        : 'border-transparent text-slate-400 hover:text-slate-600'
+                    }`}
+                  >
+                    {completed && <span className="text-emerald-600 font-bold">✓</span>}
+                    <span>{step.label}</span>
+                  </button>
+                );
+              })}
+              <span className="ml-auto text-[11px] text-slate-400 hidden sm:inline">
+                {pasoSubtitulo}
+              </span>
             </div>
 
             {/* Body */}
-            <div className="p-6 overflow-y-auto flex-1 bg-white">
+            <div className="p-5 overflow-y-auto flex-1 bg-white">
               {/* ================= PASO 1: COMPRA ================= */}
               {paso === 1 && (
-                <div className="space-y-5">
+                <div className="space-y-4">
                   <div>
-                    <label className="block text-xs font-bold text-[#101C3D] mb-2">
+                    <label className="block text-xs font-bold text-[#101C3D] mb-1.5">
                       Proveedor <span className="text-red-500">*</span>
                     </label>
                     <select
                       required
                       value={idProveedor}
                       onChange={(e) => setIdProveedor(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-700 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 bg-white text-xs sm:text-sm text-slate-800 focus:border-[#1D64F2] focus:ring-1 focus:ring-[#1D64F2] outline-none"
                     >
                       <option value="">Seleccionar proveedor...</option>
                       {proveedores.map((prov) => (
@@ -918,13 +897,13 @@ export default function Compras() {
                     </select>
                   </div>
 
-                  <div className="rounded-2xl border border-slate-200/80 bg-[#F8FAFC]/70 p-5 space-y-4">
-                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <fieldset className="rounded-md border border-slate-200 bg-[#F8FAFC]/60 p-4">
+                    <legend className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
                       Datos de la factura
-                    </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    </legend>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                       <div>
-                        <label className="block text-xs font-semibold text-[#101C3D] mb-1.5">
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">
                           Número de factura
                         </label>
                         <input
@@ -932,28 +911,28 @@ export default function Compras() {
                           value={numeroFactura}
                           onChange={(e) => setNumeroFactura(e.target.value)}
                           placeholder="Ej. F-004512"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-700 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                          className="w-full px-3 py-2 rounded-md border border-slate-200 bg-white text-xs sm:text-sm text-slate-800 focus:border-[#1D64F2] outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-[#101C3D] mb-1.5">
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">
                           Fecha de factura
                         </label>
                         <input
                           type="date"
                           value={fechaFactura}
                           onChange={(e) => setFechaFactura(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-700 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                          className="w-full px-3 py-2 rounded-md border border-slate-200 bg-white text-xs sm:text-sm text-slate-800 focus:border-[#1D64F2] outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-[#101C3D] mb-1.5">
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">
                           Moneda
                         </label>
                         <select
                           value={moneda}
                           onChange={(e) => setMoneda(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-700 focus:ring-2 focus:ring-[#1D64F2]/20 focus:border-[#1D64F2] outline-none"
+                          className="w-full px-3 py-2 rounded-md border border-slate-200 bg-white text-xs sm:text-sm text-slate-800 focus:border-[#1D64F2] outline-none"
                         >
                           {MONEDAS.map((m) => (
                             <option key={m} value={m}>
@@ -963,7 +942,7 @@ export default function Compras() {
                         </select>
                       </div>
                     </div>
-                  </div>
+                  </fieldset>
                 </div>
               )}
 
@@ -1507,14 +1486,14 @@ export default function Compras() {
               )}
             </div>
 
-            {/* Footer */}
-            <div className="px-6 py-4 border-t border-slate-100 bg-white flex items-center justify-between gap-3 shrink-0">
+            {/* Footer formal */}
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-[#F8FAFC] flex items-center justify-between gap-3 shrink-0">
               <div>
                 {paso > 1 ? (
                   <button
                     type="button"
                     onClick={() => setPaso((p) => p - 1)}
-                    className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                    className="px-4 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
                   >
                     ← Anterior
                   </button>
@@ -1522,7 +1501,7 @@ export default function Compras() {
                   <button
                     type="button"
                     onClick={() => setShowModal(false)}
-                    className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                    className="px-4 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
                   >
                     Cancelar
                   </button>
@@ -1534,7 +1513,7 @@ export default function Compras() {
                   <button
                     type="button"
                     onClick={irASiguientePaso}
-                    className="px-6 py-2.5 rounded-xl bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold shadow-sm cursor-pointer"
+                    className="px-5 py-2 rounded-md bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
                   >
                     Siguiente →
                   </button>
@@ -1543,7 +1522,7 @@ export default function Compras() {
                     type="button"
                     disabled={submitting}
                     onClick={handleFinalizarCompra}
-                    className="px-6 py-2.5 rounded-xl bg-[#1D64F2] hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm cursor-pointer"
+                    className="px-5 py-2 rounded-md bg-[#1D64F2] hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                   >
                     {submitting ? 'Guardando compra...' : 'Finalizar compra'}
                   </button>

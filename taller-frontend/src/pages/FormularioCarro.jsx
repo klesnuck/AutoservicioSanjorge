@@ -149,7 +149,9 @@ function FormularioCarro() {
       const costoManoObra = Number(s.manoObra || s.mano_obra || s.manoobra || 0);
       const vehConfig = findVehiculoConfig(s);
       if (vehConfig) {
-        return total + costoManoObra + Number(vehConfig.subtotalRefacciones || 0);
+        const tiempoFactor = Number(vehConfig.tiempo ?? 1);
+        const moTotal = Number(vehConfig.manoObraTotal ?? (costoManoObra * tiempoFactor));
+        return total + moTotal + Number(vehConfig.subtotalRefacciones || 0);
       }
 
       let costoPartes = 0;
@@ -189,16 +191,18 @@ function FormularioCarro() {
     form.servicios.forEach(nombreServicio => {
       const s = serviciosDisponibles.find(sv => sv.nombre === nombreServicio);
       if (s) {
-        manoObra += Number(s.manoObra || s.mano_obra || s.manoobra || 0);
-
+        const costoBaseMo = Number(s.manoObra || s.mano_obra || s.manoobra || 0);
         const vehConfig = findVehiculoConfig(s);
         if (vehConfig) {
+          const tiempoFactor = Number(vehConfig.tiempo ?? 1);
+          manoObra += Number(vehConfig.manoObraTotal ?? (costoBaseMo * tiempoFactor));
           if (Array.isArray(vehConfig.refacciones) && vehConfig.refacciones.length > 0) {
             tieneRefacciones = true;
           }
           partes += Number(vehConfig.subtotalRefacciones || 0);
           return;
         }
+        manoObra += costoBaseMo;
 
         let costoPartesServicio = 0;
         if (s.refacciones && s.refacciones.length > 0) {
@@ -434,12 +438,15 @@ function FormularioCarro() {
       }
 
       const costoManoObra = Number(s.manoObra || s.mano_obra || s.manoobra || 0);
-      if (costoManoObra > 0) {
+      const vehConfig = findVehiculoConfig(s);
+      const tiempoFactor = vehConfig ? Number(vehConfig.tiempo ?? 1) : 1;
+      const importeManoObra = Number((costoManoObra * tiempoFactor).toFixed(2));
+      if (importeManoObra > 0) {
         itemsTabla.push({
-          cantidad: 1,
+          cantidad: tiempoFactor,
           descripcion: `Mano de obra — ${s.nombre}`,
           precioUnitario: costoManoObra,
-          importe: costoManoObra,
+          importe: importeManoObra,
         });
       }
 

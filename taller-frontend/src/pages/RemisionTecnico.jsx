@@ -203,8 +203,8 @@ export default function RemisionTecnico() {
       .slice(0, 25);
   }, [productosDb, prodSearch]);
 
-  // Helper: encuentra la configuración de refacciones específica del vehículo para un servicio
-  const getRefaccionesParaVehiculo = (srv, vehObj, vehTexto = '') => {
+  // Helper: encuentra la configuración específica del vehículo (refacciones + tiempo) para un servicio
+  const getVehiculoConfigServicio = (srv, vehObj, vehTexto = '') => {
     const vehConfigs = Array.isArray(srv?.vehiculos) ? srv.vehiculos : [];
     const norm = (s) => String(s || '').trim().toLowerCase();
 
@@ -248,22 +248,35 @@ export default function RemisionTecnico() {
           if (cAnio && txt.includes(cAnio)) score += 5;
         }
 
-        if (score > bestScore && Array.isArray(cfg.refacciones) && cfg.refacciones.length > 0) {
+        if (score > bestScore) {
           bestScore = score;
           bestMatch = cfg;
         }
       });
 
-      if (bestMatch) {
-        return bestMatch.refacciones;
-      }
+      if (bestMatch) return bestMatch;
     }
 
+    return null;
+  };
+
+  const getRefaccionesParaVehiculo = (srv, vehObj, vehTexto = '') => {
+    const cfg = getVehiculoConfigServicio(srv, vehObj, vehTexto);
+    if (cfg && Array.isArray(cfg.refacciones) && cfg.refacciones.length > 0) {
+      return cfg.refacciones;
+    }
     return Array.isArray(srv?.refacciones) ? srv.refacciones : [];
   };
 
-  const getManoObraServicio = (srv) =>
-    Number(srv?.manoobra ?? srv?.manoObra ?? srv?.mano_obra ?? srv?.costo ?? 0);
+  const getManoObraServicio = (srv, vehObj = null, vehTexto = '') => {
+    const base = Number(srv?.manoobra ?? srv?.manoObra ?? srv?.mano_obra ?? srv?.costo ?? 0);
+    const cfg = getVehiculoConfigServicio(srv, vehObj, vehTexto);
+    if (cfg) {
+      const factor = Number(cfg.tiempo ?? 1);
+      return Number(cfg.manoObraTotal ?? (base * factor).toFixed(2));
+    }
+    return base;
+  };
 
   const handleCitaSelect = (citaId) => {
     setSelectedCitaId(citaId);
@@ -321,7 +334,7 @@ export default function RemisionTecnico() {
           matched.map((srv) => ({
             id: srv.id,
             nombre: srv.nombre,
-            precio: getManoObraServicio(srv),
+            precio: getManoObraServicio(srv, matchedVeh, cita.parsedVehiculo),
             descripcion: srv.descripcion || 'Servicio agendado en cita',
           }))
         );
@@ -369,7 +382,7 @@ export default function RemisionTecnico() {
       {
         id: srv.id,
         nombre: srv.nombre,
-        precio: getManoObraServicio(srv),
+        precio: getManoObraServicio(srv, vehiculoSeleccionado),
         descripcion: srv.descripcion || '',
       },
     ]);

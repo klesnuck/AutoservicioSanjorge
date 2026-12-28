@@ -1163,116 +1163,232 @@ export default function AdminCitas() {
         </div>
       )}
 
-      {/* Modal: Ver Detalles */}
-      {viewingCita && (
-        <div className="fixed inset-0 bg-black/50 flex justify-center items-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden relative">
-            
-            {/* Header decorativo */}
-            <div className={`h-24 absolute top-0 w-full ${getBadgeColor(viewingCita.estado).split(' ')[0]} opacity-20`}></div>
-            
-            <button onClick={() => setViewingCita(null)} className="absolute right-5 top-5 z-50 text-gray-600 hover:text-gray-900 bg-white/80 hover:bg-white rounded-full p-1.5 backdrop-blur-sm cursor-pointer transition-all shadow-sm">
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
-            </button>
+      {/* Modal: Ver Detalles (diseño formal con datos completos y confirmación por WhatsApp) */}
+      {viewingCita && (() => {
+        const matchedUser = allUsers.find(
+          (u) =>
+            (viewingCita.email && u.email && u.email.toLowerCase() === viewingCita.email.toLowerCase()) ||
+            (viewingCita.cliente && u.name && u.name.toLowerCase() === viewingCita.cliente.toLowerCase())
+        );
+        const userEmail = viewingCita.email || matchedUser?.email || '';
+        const userPhone = viewingCita.telefono || matchedUser?.phone || matchedUser?.telefono || '';
+        const userVehicles = userEmail
+          ? allVehicles.filter((v) => (v.propietario_correo || '').toLowerCase() === userEmail.toLowerCase())
+          : [];
+        const vehTxt = String(viewingCita.vehiculo || '').toLowerCase();
+        const matchedVehicle =
+          userVehicles.find((v) => {
+            const m = String(v.marca || '').toLowerCase();
+            const mo = String(v.modelo || '').toLowerCase();
+            return m && vehTxt.includes(m) && (!mo || vehTxt.includes(mo));
+          }) || userVehicles[0] || null;
 
-            <div className="p-8 relative z-10 pt-10">
-              <div className="flex justify-between items-start mb-6">
-                <div className="flex gap-4 items-center">
-                  <div className="w-16 h-16 rounded-2xl bg-blue-600 text-white flex items-center justify-center font-bold text-3xl shadow-lg shadow-blue-600/30">
-                    {viewingCita.avatar}
+        const notasTexto =
+          viewingCita.nota && viewingCita.nota.includes('Notas:')
+            ? viewingCita.nota.split('Notas:')[1].trim()
+            : '';
+
+        const digits = String(userPhone).replace(/\D/g, '');
+        const waNumber = digits.length === 10 ? `52${digits}` : digits;
+        const waMsg = [
+          `Hola ${viewingCita.cliente}, te contactamos de *Autoservicio San Jorge* para confirmar tu cita:`,
+          '',
+          `• Vehículo: ${viewingCita.vehiculo}`,
+          `• Servicio(s): ${viewingCita.servicio}`,
+          `• Fecha: ${viewingCita.fecha}${viewingCita.hora ? ` a las ${viewingCita.hora}` : ''}`,
+          `• Estimado: $${Number(viewingCita.costo || 0).toLocaleString()} MXN`,
+          '',
+          '¿Nos confirmas tu asistencia? ¡Gracias!',
+        ].join('\n');
+        const waUrl = waNumber ? `https://wa.me/${waNumber}?text=${encodeURIComponent(waMsg)}` : '';
+
+        return (
+          <div className="fixed inset-0 bg-black/50 flex justify-center items-center z-50 p-4 overflow-y-auto">
+            <div className="bg-white rounded-md shadow-xl w-full max-w-2xl overflow-hidden border border-slate-200 text-left">
+              {/* Header formal */}
+              <div className="px-5 py-4 border-b border-slate-200 bg-[#F8FAFC] flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Expediente de cita · Folio #{viewingCita.id}
                   </div>
-                  <div>
-                    <h2 className="text-2xl font-black text-gray-900 leading-none mb-1">{viewingCita.cliente}</h2>
-                    <span className={`px-3 py-1 rounded-full text-xs font-bold inline-block mt-2 ${getBadgeColor(viewingCita.estado)}`}>
-                      Estado: {viewingCita.estado}
+                  <div className="flex items-center gap-2.5 mt-0.5 flex-wrap">
+                    <h2 className="text-base sm:text-lg font-bold text-[#101C3D]">
+                      {matchedUser?.name || viewingCita.cliente}
+                    </h2>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[11px] font-semibold ${getBadgeColor(viewingCita.estado)}`}
+                    >
+                      {viewingCita.estado}
                     </span>
                   </div>
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6 bg-gray-50 p-6 rounded-2xl border border-gray-100">
-                
-                {/* Contacto */}
-                <div>
-                  <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Contacto</h4>
-                  <div className="space-y-3">
-                    <div className="flex items-center gap-3 text-sm font-medium text-gray-700">
-                      <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-gray-400 border border-gray-200">
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-2.896-1.596-5.21-3.91-6.805-6.805l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" /></svg>
-                      </div>
-                      {viewingCita.telefono || 'Sin teléfono'}
-                    </div>
-                    <div className="flex items-center gap-3 text-sm font-medium text-gray-700">
-                      <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-gray-400 border border-gray-200">
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75" /></svg>
-                      </div>
-                      {viewingCita.email || 'Sin correo electrónico'}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Fecha y Costo */}
-                <div>
-                  <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Detalles de Agendado</h4>
-                  <div className="space-y-3">
-                    <div className="flex items-center gap-3 text-sm font-medium text-gray-700">
-                      <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-blue-500 border border-blue-100">
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-                      </div>
-                      {viewingCita.fecha} a las {viewingCita.hora}
-                    </div>
-                    <div className="flex items-center gap-3 text-sm font-bold text-green-600">
-                      <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-green-500 border border-green-200">
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v12m-3-2.818l.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                      </div>
-                      Costo estimado: ${viewingCita.costo}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Vehículo */}
-                <div className="md:col-span-2 pt-4 border-t border-gray-200">
-                  <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Vehículo</h4>
-                  <div className="text-base font-bold text-gray-800 flex items-center gap-2">
-                    <svg className="w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8.25 18.75a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 01-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 00-3.213-9.193 2.056 2.056 0 00-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 00-10.026 0 1.106 1.106 0 00-.987 1.106v7.635m12-6.677v6.677h3.351a.75.75 0 01.696.471z" /></svg>
-                    {viewingCita.vehiculo}
-                  </div>
-                </div>
-
-                {/* Servicios */}
-                <div className="md:col-span-2 pt-4 border-t border-gray-200">
-                  <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Servicios solicitados</h4>
-                  <div className="flex flex-wrap gap-2 mt-2">
-                    {viewingCita.servicio.split(',').map((s, i) => (
-                      <span key={i} className="px-3 py-1.5 bg-blue-100 text-blue-800 text-sm font-semibold rounded-lg border border-blue-200">
-                        {s.trim()}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Notas */}
-                {viewingCita.nota && viewingCita.nota.includes('Notas:') && (
-                  <div className="md:col-span-2 pt-4 border-t border-gray-200">
-                    <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Notas adicionales</h4>
-                    <div className="bg-white p-4 rounded-xl border border-gray-200 text-sm text-gray-600 italic">
-                      "{viewingCita.nota.split('Notas:')[1].trim()}"
-                    </div>
-                  </div>
-                )}
-
-              </div>
-
-              <div className="mt-8 flex justify-end">
-                <button onClick={() => setViewingCita(null)} className="px-6 py-2.5 bg-gray-900 text-white rounded-lg text-sm font-bold hover:bg-black transition-colors shadow-lg shadow-gray-900/30">
-                  Cerrar detalles
+                <button
+                  type="button"
+                  onClick={() => setViewingCita(null)}
+                  className="text-slate-400 hover:text-slate-700 p-1.5 rounded hover:bg-slate-200/60 transition-colors cursor-pointer"
+                  title="Cerrar"
+                >
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
                 </button>
               </div>
 
+              {/* Cuerpo estructurado */}
+              <div className="p-5 space-y-4 text-xs">
+                {/* Fila 1: Datos del cliente + Datos del agendado */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="border border-slate-200 rounded-md p-3.5 space-y-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1.5">
+                      Datos del cliente
+                    </div>
+                    <div className="grid grid-cols-[95px_1fr] gap-y-1.5 gap-x-2">
+                      <span className="text-slate-500">Nombre</span>
+                      <span className="font-semibold text-[#101C3D]">
+                        {matchedUser?.name || viewingCita.cliente}
+                      </span>
+                      <span className="text-slate-500">Teléfono</span>
+                      <span className="font-semibold text-[#101C3D]">
+                        {userPhone || 'Sin teléfono'}
+                      </span>
+                      <span className="text-slate-500">Correo</span>
+                      <span className="font-medium text-slate-700 break-all">
+                        {userEmail || 'Sin correo'}
+                      </span>
+                      <span className="text-slate-500">Unidades reg.</span>
+                      <span className="font-medium text-slate-700">
+                        {userVehicles.length > 0
+                          ? `${userVehicles.length} ${userVehicles.length === 1 ? 'vehículo' : 'vehículos'}`
+                          : 'Registro directo'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="border border-slate-200 rounded-md p-3.5 space-y-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1.5">
+                      Detalles de la cita
+                    </div>
+                    <div className="grid grid-cols-[95px_1fr] gap-y-1.5 gap-x-2">
+                      <span className="text-slate-500">Fecha</span>
+                      <span className="font-semibold text-[#101C3D]">{viewingCita.fecha}</span>
+                      <span className="text-slate-500">Hora</span>
+                      <span className="font-semibold text-[#101C3D]">
+                        {viewingCita.hora || '09:00:00'}
+                      </span>
+                      <span className="text-slate-500">Estado</span>
+                      <span className="font-semibold text-[#101C3D]">{viewingCita.estado}</span>
+                      <span className="text-slate-500">Estimado</span>
+                      <span className="font-bold text-[#1D64F2] text-sm tabular-nums">
+                        ${Number(viewingCita.costo || 0).toLocaleString()} MXN
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Fila 2: Datos del vehículo */}
+                <div className="border border-slate-200 rounded-md p-3.5 space-y-2">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1.5">
+                    Vehículo programado
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="col-span-2">
+                      <div className="text-[10px] text-slate-400 uppercase font-semibold">Unidad</div>
+                      <div className="font-bold text-[#101C3D] text-sm mt-0.5">
+                        {viewingCita.vehiculo}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-400 uppercase font-semibold">Placa</div>
+                      <div className="font-semibold text-slate-700 mt-0.5">
+                        {matchedVehicle?.placa || 'No registrada'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-400 uppercase font-semibold">Motor</div>
+                      <div className="font-semibold text-slate-700 mt-0.5">
+                        {matchedVehicle?.motor || matchedVehicle?.tipo_motor || 'No especificado'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Fila 3: Servicios solicitados */}
+                <div className="border border-slate-200 rounded-md p-3.5 space-y-2">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1.5">
+                    Servicios solicitados
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {String(viewingCita.servicio || 'Servicio general')
+                      .split(',')
+                      .map((s, i) => (
+                        <span
+                          key={i}
+                          className="px-2.5 py-1 rounded bg-[#EEF4FF] text-[#1D64F2] border border-[#BFDBFE] text-xs font-semibold"
+                        >
+                          {s.trim()}
+                        </span>
+                      ))}
+                  </div>
+                </div>
+
+                {/* Notas adicionales */}
+                {notasTexto && (
+                  <div className="border border-slate-200 rounded-md p-3.5 bg-[#F8FAFC]">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Notas adicionales
+                    </div>
+                    <p className="text-slate-700 leading-relaxed">{notasTexto}</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Footer con WhatsApp + Confirmar + Cerrar */}
+              <div className="px-5 py-3.5 border-t border-slate-200 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {waUrl ? (
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold transition-colors"
+                    >
+                      <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+                        <path d="M12.031 2C6.51 2 2.02 6.49 2.02 12.01c0 1.76.46 3.48 1.33 4.99L2 22l5.15-1.35a9.97 9.97 0 004.88 1.27h.004c5.52 0 10.01-4.49 10.01-10.01A9.99 9.99 0 0012.031 2zm5.82 14.17c-.24.68-1.41 1.3-1.95 1.38-.5.08-1.14.11-1.84-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.79-4.18-4.94-4.37-.14-.2-1.18-1.57-1.18-2.99 0-1.42.74-2.12 1.01-2.41.26-.29.58-.36.77-.36.19 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.82 2.01.89 2.16.07.15.12.32.02.51-.1.2-.14.32-.29.49-.14.17-.3.38-.43.51-.14.14-.29.3-.12.59.17.29.75 1.24 1.61 2 1.11.99 2.04 1.3 2.33 1.44.29.15.46.12.63-.07.17-.2.73-.85.92-1.14.19-.29.39-.24.65-.15.26.1 1.69.8 1.98.94.29.15.48.22.55.34.07.12.07.7-.17 1.38z" />
+                      </svg>
+                      <span>Confirmar por WhatsApp</span>
+                    </a>
+                  ) : (
+                    <span className="text-[11px] text-slate-400">
+                      Sin número de teléfono para WhatsApp
+                    </span>
+                  )}
+
+                  {viewingCita.estado !== 'Confirmada' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleUpdateCita(viewingCita.id, { estado: 'Confirmada' });
+                        setViewingCita({ ...viewingCita, estado: 'Confirmada' });
+                      }}
+                      className="px-3.5 py-2 rounded-md bg-[#1D64F2] hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      Marcar confirmada
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setViewingCita(null)}
+                  className="px-4 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-[#101C3D] transition-colors cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ── Modal: Reagendar cita ── */}
       {reagendarCita && (
