@@ -157,6 +157,12 @@ export const fetchUsers = () => request('/api/users');
 
 // --- Proveedores ---
 export const fetchProveedores = () => request('/api/proveedores');
+export const createProveedor = (data) =>
+  request('/api/proveedores', { method: 'POST', body: JSON.stringify(data) });
+export const updateProveedor = (id, data) =>
+  request(`/api/proveedores/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+export const deleteProveedor = (id) =>
+  request(`/api/proveedores/${id}`, { method: 'DELETE' });
 
 // --- Compras ---
 export const fetchCompras = () => request('/api/compras');

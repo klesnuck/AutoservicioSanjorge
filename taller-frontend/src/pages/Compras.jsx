@@ -4,6 +4,7 @@ import { useToast } from '../components/Toast';
 import {
   fetchCompras,
   fetchProveedores,
+  createProveedor,
   fetchBajoStock,
   createCompra,
   pagarCompra,
@@ -15,6 +16,28 @@ const todayISO = () => new Date().toISOString().slice(0, 10);
 const MONEDAS = ['Pesos (MXN)', 'Dólares (USD)', 'Euros (EUR)'];
 const FORMAS_PAGO = ['Crédito', 'Efectivo', 'Pago en terminal externa'];
 const DIAS_CREDITO_RAPIDOS = [15, 30, 45, 60];
+const CONDICIONES_PAGO_PROV = [
+  { label: 'Contado', dias: 0 },
+  { label: 'Crédito 15 días', dias: 15 },
+  { label: 'Crédito 30 días', dias: 30 },
+  { label: 'Crédito 45 días', dias: 45 },
+  { label: 'Crédito 60 días', dias: 60 },
+];
+const EMPTY_PROV_FORM = {
+  nombre: '',
+  razon_social: '',
+  rfc: '',
+  categoria_suministro: '',
+  contacto: '',
+  telefono: '',
+  email: '',
+  direccion: '',
+  condiciones_pago: 'Contado',
+  dias_credito: 0,
+  banco: '',
+  cuenta_clabe: '',
+  notas: '',
+};
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -98,6 +121,11 @@ export default function Compras() {
   const [compraDetalle, setCompraDetalle] = useState(null);
   const [metodoLiquidacion, setMetodoLiquidacion] = useState('Efectivo');
   const [pagandoFactura, setPagandoFactura] = useState(false);
+
+  // Modal: Nuevo proveedor
+  const [showProvModal, setShowProvModal] = useState(false);
+  const [savingProv, setSavingProv] = useState(false);
+  const [provForm, setProvForm] = useState(EMPTY_PROV_FORM);
 
   // Modal Wizard Nueva compra (1 = Compra, 2 = Detalle, 3 = Pago)
   const [showModal, setShowModal] = useState(false);
@@ -409,6 +437,35 @@ export default function Compras() {
     }
   };
 
+  const abrirNuevoProveedor = () => {
+    setProvForm(EMPTY_PROV_FORM);
+    setShowProvModal(true);
+  };
+
+  const handleCrearProveedor = async (e) => {
+    e.preventDefault();
+    if (!provForm.nombre.trim()) {
+      toast.warning('Ingresa el nombre comercial del proveedor');
+      return;
+    }
+    try {
+      setSavingProv(true);
+      const created = await createProveedor(provForm);
+      const listaActualizada = await fetchProveedores().catch(() => []);
+      setProveedores(Array.isArray(listaActualizada) ? listaActualizada : []);
+      if (created?.idproveedor) {
+        setIdProveedor(String(created.idproveedor));
+      }
+      toast.success(`Proveedor "${created?.nombre || provForm.nombre}" registrado correctamente`);
+      setShowProvModal(false);
+      setProvForm(EMPTY_PROV_FORM);
+    } catch (err) {
+      toast.error(err.message, 'Error al registrar proveedor');
+    } finally {
+      setSavingProv(false);
+    }
+  };
+
   const totalCompras = compras.reduce((acc, c) => acc + Number(c.total || 0), 0);
   const costoPendiente = bajoStock.reduce((acc, b) => acc + Number(b.costo_total || 0), 0);
 
@@ -463,14 +520,24 @@ export default function Compras() {
               Administra las compras, facturas y proveedores del taller.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={abrirNuevaCompra}
-            className="w-full sm:w-auto bg-[#1D64F2] hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <span className="text-base leading-none">+</span>
-            <span>Nueva compra</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={abrirNuevoProveedor}
+              className="flex-1 sm:flex-none bg-white hover:bg-slate-50 text-[#101C3D] border border-slate-200 px-4 py-2.5 rounded-md text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>+</span>
+              <span>Nuevo proveedor</span>
+            </button>
+            <button
+              type="button"
+              onClick={abrirNuevaCompra}
+              className="flex-1 sm:flex-none bg-[#1D64F2] hover:bg-blue-700 text-white px-5 py-2.5 rounded-md text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>+</span>
+              <span>Nueva compra</span>
+            </button>
+          </div>
         </div>
 
         {/* 4 KPI Cards */}
@@ -879,9 +946,18 @@ export default function Compras() {
               {paso === 1 && (
                 <div className="space-y-4">
                   <div>
-                    <label className="block text-xs font-bold text-[#101C3D] mb-1.5">
-                      Proveedor <span className="text-red-500">*</span>
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-[#101C3D]">
+                        Proveedor <span className="text-red-500">*</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={abrirNuevoProveedor}
+                        className="text-[11px] font-semibold text-[#1D64F2] hover:underline cursor-pointer"
+                      >
+                        + Registrar proveedor nuevo
+                      </button>
+                    </div>
                     <select
                       required
                       value={idProveedor}
@@ -1530,6 +1606,253 @@ export default function Compras() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Modal Formal: Alta de Nuevo Proveedor */}
+      {showProvModal && (
+        <div className="fixed inset-0 bg-[#101C3D]/55 z-[120] flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+          <form
+            onSubmit={handleCrearProveedor}
+            className="bg-white rounded-md border border-slate-200 shadow-xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh] text-left"
+          >
+            {/* Header formal */}
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-[#F8FAFC] flex items-center justify-between gap-4 shrink-0">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Gestión comercial · Catálogo de proveedores
+                </div>
+                <h2 className="text-base sm:text-lg font-bold text-[#101C3D] leading-tight mt-0.5">
+                  Alta de proveedor
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowProvModal(false)}
+                className="text-slate-400 hover:text-slate-700 p-1.5 rounded hover:bg-slate-200/60 transition-colors cursor-pointer"
+                title="Cerrar"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
+              {/* 1. Datos generales y fiscales */}
+              <fieldset className="border border-slate-200 rounded-md p-4">
+                <legend className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Datos generales y fiscales
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Nombre comercial <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={provForm.nombre}
+                      onChange={(e) => setProvForm({ ...provForm, nombre: e.target.value })}
+                      placeholder="Ej. Refaccionaria del Norte"
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Razón social
+                    </label>
+                    <input
+                      type="text"
+                      value={provForm.razon_social}
+                      onChange={(e) => setProvForm({ ...provForm, razon_social: e.target.value })}
+                      placeholder="Ej. Refaccionaria del Norte S.A. de C.V."
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">RFC</label>
+                    <input
+                      type="text"
+                      value={provForm.rfc}
+                      onChange={(e) =>
+                        setProvForm({ ...provForm, rfc: e.target.value.toUpperCase() })
+                      }
+                      placeholder="Ej. RDN010203ABC"
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 font-mono uppercase outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Giro / Categoría de suministro
+                    </label>
+                    <input
+                      type="text"
+                      value={provForm.categoria_suministro}
+                      onChange={(e) =>
+                        setProvForm({ ...provForm, categoria_suministro: e.target.value })
+                      }
+                      placeholder="Ej. Filtros, lubricantes, frenos, general"
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* 2. Contacto y domicilio */}
+              <fieldset className="border border-slate-200 rounded-md p-4">
+                <legend className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Contacto y domicilio
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Persona de contacto / Agente
+                    </label>
+                    <input
+                      type="text"
+                      value={provForm.contacto}
+                      onChange={(e) => setProvForm({ ...provForm, contacto: e.target.value })}
+                      placeholder="Ej. Ing. Carlos Mendoza"
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Teléfono</label>
+                    <input
+                      type="text"
+                      value={provForm.telefono}
+                      onChange={(e) => setProvForm({ ...provForm, telefono: e.target.value })}
+                      placeholder="Ej. 844 123 4567"
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Correo electrónico
+                    </label>
+                    <input
+                      type="email"
+                      value={provForm.email}
+                      onChange={(e) => setProvForm({ ...provForm, email: e.target.value })}
+                      placeholder="ventas@proveedor.com"
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Domicilio</label>
+                    <input
+                      type="text"
+                      value={provForm.direccion}
+                      onChange={(e) => setProvForm({ ...provForm, direccion: e.target.value })}
+                      placeholder="Calle, número, colonia y ciudad"
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* 3. Condiciones comerciales y datos bancarios */}
+              <fieldset className="border border-slate-200 rounded-md p-4">
+                <legend className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Condiciones comerciales y datos bancarios
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Condiciones de pago
+                    </label>
+                    <select
+                      value={provForm.condiciones_pago}
+                      onChange={(e) => {
+                        const sel = CONDICIONES_PAGO_PROV.find((c) => c.label === e.target.value);
+                        setProvForm({
+                          ...provForm,
+                          condiciones_pago: e.target.value,
+                          dias_credito: sel ? sel.dias : provForm.dias_credito,
+                        });
+                      }}
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 bg-white text-slate-800 outline-none focus:border-[#1D64F2]"
+                    >
+                      {CONDICIONES_PAGO_PROV.map((c) => (
+                        <option key={c.label} value={c.label}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Días de crédito
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={provForm.dias_credito}
+                      onChange={(e) =>
+                        setProvForm({
+                          ...provForm,
+                          dias_credito: Math.max(0, Number(e.target.value)),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Banco</label>
+                    <input
+                      type="text"
+                      value={provForm.banco}
+                      onChange={(e) => setProvForm({ ...provForm, banco: e.target.value })}
+                      placeholder="Ej. BBVA, Banorte, Santander"
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Cuenta / CLABE interbancaria
+                    </label>
+                    <input
+                      type="text"
+                      value={provForm.cuenta_clabe}
+                      onChange={(e) => setProvForm({ ...provForm, cuenta_clabe: e.target.value })}
+                      placeholder="18 dígitos CLABE o número de cuenta"
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 font-mono outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Observaciones
+                    </label>
+                    <textarea
+                      rows="2"
+                      value={provForm.notas}
+                      onChange={(e) => setProvForm({ ...provForm, notas: e.target.value })}
+                      placeholder="Horarios de entrega, políticas de devolución o notas adicionales..."
+                      className="w-full px-3 py-2 rounded-md border border-slate-200 text-slate-800 outline-none focus:border-[#1D64F2]"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+            </div>
+
+            {/* Footer formal */}
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-[#F8FAFC] flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowProvModal(false)}
+                className="px-4 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingProv}
+                className="px-5 py-2 rounded-md bg-[#1D64F2] hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              >
+                {savingProv ? 'Guardando...' : 'Guardar proveedor'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </AdminLayout>
